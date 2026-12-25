@@ -461,6 +461,14 @@ func fire() -> void:
 	var tracer_end := ray_end
 	if not hit.is_empty():
 		tracer_end = hit["position"]
+
+	# В сетевой игре урон применяет только хост (после валидации луча);
+	# клиент отправляет запрос хосту и получает очки через RPC.
+	var online = get_node_or_null("/root/Online")
+	var networked: bool = online != null and online.has_method("is_in_game") and online.is_in_game()
+	if networked:
+		online.submit_shot(origin, direction, tracer_end)
+	elif not hit.is_empty():
 		var collider := hit["collider"] as Object
 		if collider != null and collider.has_method("take_damage"):
 			var damaged: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))

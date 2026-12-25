@@ -144,9 +144,15 @@ func _close_settings() -> void:
 func _go_to_main_menu() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var online = get_node_or_null("/root/Online")
+	if online != null and online.has_method("is_online") and online.is_online():
+		await online.leave_session()
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
 
 func _quit_game() -> void:
 	get_tree().paused = false
+	var online = get_node_or_null("/root/Online")
+	if online != null and online.has_method("is_online") and online.is_online():
+		await online.leave_session()
 	get_tree().quit()

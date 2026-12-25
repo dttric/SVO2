@@ -1,0 +1,849 @@
+extends Node
+
+## Сетевой менеджер игры (autoload "Online").
+##
+## Работает поверх EOSG (Epic Online Services for Godot):
+##  - EOS P2P + EOS-лобби через HMultiplayer / EOSGMultiplayerPeer (транспорт по умолчанию);
+##  - ENet-транспорт HMultiplayer для локальной разработки и автотестов (--eosg-transport=enet).
+##
+## Сетевая модель — звезда (клиент-сервер) с хостом-авторитетом:
+##  - хост симулирует мишени, валидирует выстрелы и ведёт счёт;
+##  - клиенты присылают хосту только свой ввод/состояние и запросы выстрела;
+##  - хост рассылает снимки мишеней (20 Гц), состояния игроков (20 Гц), ростер и счёт.
+##
+## Учётные данные EOS не хранятся в репозитории: project settings eosg/credentials/*,
+## eos.cfg (res:// или user://), переменные окружения EOS_*.
+
+signal status_changed(text: String, code: String)
+signal lobby_changed(lobby_id: String, is_host: bool)
+signal players_changed(players: Array)
+signal roster_changed(roster: Array)
+signal scores_changed(scores: Dictionary)
+signal session_ended(reason: String)
+
+const REMOTE_PLAYER_SCRIPT := preload("res://scripts/remote_player.gd")
+const CREDENTIALS_SCRIPT := preload("res://addons/epic-online-services-godot/heos/hcredentials.gd")
+const EOS_API := preload("res://addons/epic-online-services-godot/eos.gd")
+
+const MAX_PLAYERS := 4
+const EOS_BUCKET := "SVO2RANGE"
+const TARGET_SYNC_RATE := 20.0
+const PLAYER_SYNC_RATE := 20.0
+
+## Точки респавна для слотов 0..3 (в пределах тира, вдали от укрытий).
+const SPAWN_POINTS: Array[Vector3] = [
+	Vector3(0.0, 0.0, 15.5),
+	Vector3(-2.4, 0.0, 15.5),
+	Vector3(2.4, 0.0, 15.5),
+	Vector3(-4.8, 0.0, 15.5),
+]
+
+const CRED_KEYS: Array[String] = [
+	"product_name", "product_version", "product_id", "sandbox_id",
+	"deployment_id", "client_id", "client_secret", "encryption_key",
+]
+const REQUIRED_CRED_KEYS: Array[String] = [
+	"product_id", "sandbox_id", "deployment_id", "client_id", "client_secret",
+]
+
+# --- Публичное состояние ---
+var display_name: String = ""
+var status_code: String = "offline"          # offline / connecting / ready / no_credentials / error
+var status_text: String = "СЕТЬ НЕ АКТИВНА"
+var in_lobby: bool = false
+var is_hosting: bool = false
+var lobby_id: String = ""
+var roster: Array = []                        # [{peer_id, name, index}]
+var scores: Dictionary = {}                   # peer_id -> int
+var last_notice: String = ""
+
+var local_peer_id: int = 1
+var _in_game: bool = false
+var _leaving: bool = false
+var _eos_busy: bool = false
+var _game_scene: Node = null
+var _avatars: Dictionary = {}                 # peer_id -> remote avatar Node3D
+var _avatars_root: Node3D = null
+var _local_spawn_applied: bool = false
+var _target_send_timer: float = 0.0
+var _player_send_timer: float = 0.0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	display_name = _load_display_name()
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm != null:
+		hm.hosted.connect(_on_hosted)
+		hm.joined.connect(_on_joined)
+		hm.peer_joined.connect(_on_peer_joined)
+		hm.peer_left.connect(_on_peer_left)
+		hm.ended.connect(_on_ended)
+		hm.join_failed.connect(_on_join_failed)
+	_set_status("offline", "СЕТЬ НЕ АКТИВНА · ОТКРОЙТЕ «СЕТЕВАЯ ИГРА»")
+
+
+# ===========================================================================
+# Публичный интерфейс
+# ===========================================================================
+
+func is_online() -> bool:
+	return in_lobby
+
+
+func is_in_game() -> bool:
+	return _in_game and in_lobby
+
+
+func is_eos_transport() -> bool:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	return hm != null and int(hm.transport) == 1
+
+
+func get_local_peer_id() -> int:
+	return local_peer_id
+
+
+func get_roster() -> Array:
+	return roster.duplicate(true)
+
+
+func get_score(peer_id: int) -> int:
+	return int(scores.get(peer_id, 0))
+
+
+func get_join_target() -> String:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm == null:
+		return ""
+	if is_eos_transport():
+		if hm.lobby != null:
+			return str(hm.lobby.lobby_id)
+		return lobby_id
+	return "127.0.0.1:%d" % int(hm.enet_port)
+
+
+## Задаёт имя игрока (сохраняется в user://online.cfg).
+func set_display_name(new_name: String) -> void:
+	var clean := new_name.strip_edges()
+	if clean.length() > 20:
+		clean = clean.substr(0, 20)
+	if clean == "":
+		clean = "Player"
+	display_name = clean
+	var cfg := ConfigFile.new()
+	cfg.set_value("player", "name", display_name)
+	cfg.save("user://online.cfg")
+
+
+## Инициализация EOS (платформа + анонимный вход) или проверка ENet-режима.
+func ensure_ready_async() -> bool:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm == null:
+		_set_status("error", "СЕТЕВОЙ МОДУЛЬ EOSG НЕДОСТУПЕН")
+		return false
+
+	# ENet — только для локальной разработки/тестов, EOS не требуется.
+	if not is_eos_transport():
+		if not in_lobby:
+			_set_status("ready", "ТРАНСПОРТ: ENET · ПОРТ %d (РЕЖИМ РАЗРАБОТКИ)" % int(hm.enet_port))
+		return true
+
+	var hplatform = get_node_or_null("/root/HPlatform")
+	var hauth = get_node_or_null("/root/HAuth")
+	if hplatform == null or hauth == null:
+		_set_status("error", "МОДУЛИ EOSG (HPlatform/HAuth) НЕ ЗАГРУЖЕНЫ")
+		return false
+
+	if hplatform.is_ready() and hauth.is_logged_in():
+		_set_status("ready", "EOS: ВХОД ВЫПОЛНЕН · %s" % display_name)
+		return true
+	if _eos_busy:
+		return false
+
+	var creds := _load_credentials()
+	var missing: Array[String] = []
+	for key in REQUIRED_CRED_KEYS:
+		if str(creds.get(key, "")).strip_edges() == "":
+			missing.append(key)
+	if not missing.is_empty():
+		_set_status("no_credentials", "EOS НЕ НАСТРОЕН: ЗАПОЛНИТЕ eos.cfg (%s)" % ", ".join(missing))
+		return false
+
+	_eos_busy = true
+	_set_status("connecting", "EOS: ИНИЦИАЛИЗАЦИЯ ПЛАТФОРМЫ...")
+	if not hplatform.is_ready():
+		var credentials = CREDENTIALS_SCRIPT.new()
+		for key in CRED_KEYS:
+			credentials.set(key, str(creds.get(key, "")))
+		var setup_ok: bool = await hplatform.setup_eos_async(credentials)
+		if not setup_ok:
+			_eos_busy = false
+			_set_status("error", "EOS: ОШИБКА ЗАПУСКА ПЛАТФОРМЫ (%s)" % _result_text(hplatform.last_result))
+			return false
+
+	_set_status("connecting", "EOS: ВХОД...")
+	var logged: bool = false
+	var devtool_credential := _devtool_credential()
+	if devtool_credential != "":
+		# Тест двух копий на одном ПК: Epic Dev Auth Tool (localhost:4545).
+		var devtool_host := OS.get_environment("EOS_DEVTOOL_HOST")
+		if devtool_host.strip_edges() == "":
+			devtool_host = "localhost:4545"
+		logged = await hauth.login_devtool_async(devtool_host, devtool_credential)
+	else:
+		logged = await hauth.login_anonymous_async(display_name)
+
+	_eos_busy = false
+	if not logged:
+		_set_status("error", "EOS: ОШИБКА ВХОДА (%s)" % _result_text(hauth.last_result))
+		return false
+
+	_set_status("ready", "EOS: ВХОД ВЫПОЛНЕН · %s" % display_name)
+	return true
+
+
+## Создать лобби и стать хостом (EOS-лобби + P2P или ENet-сервер).
+func host_game() -> bool:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm == null:
+		return false
+	if in_lobby:
+		await leave_session()
+	if not await ensure_ready_async():
+		return false
+	_leaving = false
+	hm.display_name = display_name
+	var settings := {"max_players": MAX_PLAYERS}
+	if is_eos_transport():
+		settings["bucket_id"] = EOS_BUCKET
+	_set_status("connecting", "СОЗДАНИЕ ЛОББИ...")
+	var ok: bool = await hm.host_async(settings)
+	if not ok:
+		_set_status("error", "НЕ УДАЛОСЬ СОЗДАТЬ ЛОББИ: %s" % _result_text(hm.last_result))
+		return false
+	if not in_lobby:
+		_on_hosted()
+	return true
+
+
+## Быстрый поиск: зайти в чужое лобби или создать своё.
+func quick_play() -> bool:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm == null:
+		return false
+	if in_lobby:
+		await leave_session()
+	if not await ensure_ready_async():
+		return false
+	_leaving = false
+	hm.display_name = display_name
+	var settings := {"max_players": MAX_PLAYERS}
+	if is_eos_transport():
+		settings["bucket_id"] = EOS_BUCKET
+	_set_status("connecting", "ПОИСК ИГРЫ...")
+	var ok: bool = await hm.quick_join_async(settings)
+	if not ok:
+		_set_status("error", "ИГРА НЕ НАЙДЕНА: %s" % _result_text(hm.last_result))
+		return false
+	return true
+
+
+## Подключиться по ID лобби (EOS) или по адресу (ENet-режим разработки).
+func join_game(target: String) -> bool:
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm == null:
+		return false
+	target = target.strip_edges()
+	if target == "":
+		_set_status("error", "ВВЕДИТЕ ID ЛОББИ")
+		return false
+	if in_lobby:
+		await leave_session()
+	if not await ensure_ready_async():
+		return false
+	_leaving = false
+	hm.display_name = display_name
+	_set_status("connecting", "ПОДКЛЮЧЕНИЕ...")
+	var ok: bool = await hm.join_async(target)
+	if not ok:
+		_set_status("error", "НЕ УДАЛОСЬ ПОДКЛЮЧИТЬСЯ: %s" % _result_text(hm.last_result))
+		return false
+	if not in_lobby:
+		_on_joined()
+	return true
+
+
+## Хост запускает матч: все участники переходят в игровую сцену.
+func start_match() -> void:
+	if not is_hosting or not in_lobby:
+		return
+	rpc("_rpc_start_match")
+
+
+## Принудительно покинуть лобби/игру (вызывается из меню и паузы).
+func leave_session() -> void:
+	_leaving = true
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm != null and (in_lobby or hm.is_active()):
+		await hm.leave_async()
+	_leaving = false
+	_cleanup_session()
+
+
+## Вызывается игровой сценой при входе в Main.
+func on_game_scene_ready(scene: Node) -> void:
+	if not in_lobby:
+		return
+	_in_game = true
+	_game_scene = scene
+	_local_spawn_applied = false
+	_avatars.clear()
+	_avatars_root = null
+	_target_send_timer = 0.0
+	_player_send_timer = 0.0
+	local_peer_id = multiplayer.get_unique_id()
+
+	var targets_root = scene.get_node_or_null("Targets")
+	if targets_root != null:
+		for child in targets_root.get_children():
+			if child.get("network_replica") != null:
+				child.set("network_replica", not is_hosting)
+
+	if is_hosting:
+		if _find_roster_entry(local_peer_id).is_empty():
+			roster.append({"peer_id": local_peer_id, "name": display_name, "index": 0})
+		if not scores.has(local_peer_id):
+			scores[local_peer_id] = 0
+		rpc("_rpc_roster", roster.duplicate(true))
+		rpc("_rpc_scores", scores.duplicate(true))
+
+	_sync_avatars()
+	_apply_local_spawn()
+	roster_changed.emit(roster.duplicate(true))
+	scores_changed.emit(scores.duplicate(true))
+	_set_status("ready", "%s: В ИГРЕ" % ("EOS" if is_eos_transport() else "ENET"))
+
+
+func on_game_scene_exit(scene: Node) -> void:
+	if scene != _game_scene:
+		return
+	_in_game = false
+	_game_scene = null
+	_avatars.clear()
+	_avatars_root = null
+	_local_spawn_applied = false
+
+
+## Вызывается оружием игрока при каждом выстреле в сетевой игре.
+## origin/direction — физический ствол (Muzzle Forward), end_point — для трассера.
+func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3) -> void:
+	if not is_in_game():
+		return
+	var dir := direction.normalized()
+	if is_hosting:
+		_resolve_shot(local_peer_id, origin, dir)
+		_broadcast_shot_fx(local_peer_id, origin, end_point)
+	else:
+		_rpc_request_shot.rpc_id(1, origin, dir, end_point)
+
+
+func _physics_process(delta: float) -> void:
+	if not is_in_game():
+		return
+	var scene := _active_scene()
+	if scene == null:
+		return
+	var player = scene.get_node_or_null("Player")
+	if player == null:
+		return
+
+	if is_hosting:
+		_target_send_timer += delta
+		if _target_send_timer >= 1.0 / TARGET_SYNC_RATE:
+			_target_send_timer = 0.0
+			_send_target_snapshot(scene)
+
+	_player_send_timer += delta
+	if _player_send_timer >= 1.0 / PLAYER_SYNC_RATE:
+		_player_send_timer = 0.0
+		var flags := 0
+		if player.weapon != null:
+			if player.weapon.ads_blend > 0.5:
+				flags |= 1
+			if player.weapon.aim_mode == 1:
+				flags |= 2
+		if player.is_sprinting:
+			flags |= 4
+		if is_hosting:
+			_rpc_player_down.rpc(local_peer_id, player.global_position, player.cam_yaw, player.aim_yaw, player.aim_pitch, player.cam_pitch, flags)
+		else:
+			_rpc_player_up.rpc_id(1, local_peer_id, player.global_position, player.cam_yaw, player.aim_yaw, player.aim_pitch, player.cam_pitch, flags)
+
+
+# ===========================================================================
+# EOS / HMultiplayer события
+# ===========================================================================
+
+func _on_hosted() -> void:
+	if _leaving:
+		return
+	var hm = get_node_or_null("/root/HMultiplayer")
+	in_lobby = true
+	is_hosting = true
+	local_peer_id = multiplayer.get_unique_id()
+	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
+	roster = [{"peer_id": local_peer_id, "name": display_name, "index": 0}]
+	scores = {local_peer_id: 0}
+	_set_status("ready", "ЛОББИ СОЗДАНО · ОЖИДАНИЕ ИГРОКОВ")
+	lobby_changed.emit(lobby_id, true)
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
+	scores_changed.emit(scores.duplicate(true))
+
+
+func _on_joined() -> void:
+	if _leaving:
+		return
+	var hm = get_node_or_null("/root/HMultiplayer")
+	in_lobby = true
+	is_hosting = false
+	local_peer_id = multiplayer.get_unique_id()
+	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
+	_set_status("ready", "ПОДКЛЮЧЕНО К ЛОББИ · ОЖИДАНИЕ ХОЗЯИНА")
+	lobby_changed.emit(lobby_id, false)
+	players_changed.emit(roster.duplicate(true))
+
+
+func _on_peer_joined(peer_id: int) -> void:
+	if not is_hosting or _leaving:
+		return
+	if not _find_roster_entry(peer_id).is_empty():
+		return
+	var hm = get_node_or_null("/root/HMultiplayer")
+	var index := _next_free_spawn_index()
+	if index < 0:
+		# Лобби заполнено — вежливо отклоняем.
+		return
+	var peer_name := str(hm.get_peer_display_name(peer_id)) if hm != null else "Player"
+	if peer_name.strip_edges() == "":
+		peer_name = "Player %d" % peer_id
+	roster.append({"peer_id": peer_id, "name": peer_name, "index": index})
+	scores[peer_id] = 0
+	rpc("_rpc_roster", roster.duplicate(true))
+	rpc("_rpc_scores", scores.duplicate(true))
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
+	scores_changed.emit(scores.duplicate(true))
+	if _in_game:
+		_sync_avatars()
+		# Подключившийся во время матча сразу попадает в игру.
+		rpc_id(peer_id, "_rpc_join_game_scene")
+
+
+func _on_peer_left(peer_id: int) -> void:
+	if not is_hosting or _leaving:
+		return
+	_remove_from_roster(peer_id)
+	rpc("_rpc_roster", roster.duplicate(true))
+	rpc("_rpc_scores", scores.duplicate(true))
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
+	scores_changed.emit(scores.duplicate(true))
+	if _in_game:
+		_sync_avatars()
+
+
+func _on_ended(reason) -> void:
+	var was_leaving := _leaving
+	var reason_text := _end_reason_text(int(reason))
+	_cleanup_session()
+	_set_status(_idle_status_code(), _idle_status_text())
+	if not was_leaving:
+		last_notice = reason_text
+		session_ended.emit(reason_text)
+
+
+func _on_join_failed() -> void:
+	if _leaving:
+		return
+	_set_status("error", "НЕ УДАЛОСЬ ПОДКЛЮЧИТЬСЯ")
+
+
+# ===========================================================================
+# RPC: ростер, счёт, старт матча
+# ===========================================================================
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_start_match() -> void:
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_join_game_scene() -> void:
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_roster(new_roster: Array) -> void:
+	roster = new_roster.duplicate(true)
+	_apply_local_spawn()
+	_sync_avatars()
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_scores(new_scores: Dictionary) -> void:
+	scores = new_scores.duplicate(true)
+	scores_changed.emit(scores.duplicate(true))
+
+
+# ===========================================================================
+# RPC: синхронизация игроков
+# ===========================================================================
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_player_up(peer_id: int, pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch: float, cam_pitch: float, flags: int) -> void:
+	if not is_hosting:
+		return
+	if multiplayer.get_remote_sender_id() != peer_id:
+		return
+	if _find_roster_entry(peer_id).is_empty():
+		return
+	_apply_remote_player_state(peer_id, pos, cam_yaw, aim_yaw, aim_pitch, cam_pitch, flags)
+	_rpc_player_down.rpc(peer_id, pos, cam_yaw, aim_yaw, aim_pitch, cam_pitch, flags)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_player_down(peer_id: int, pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch: float, cam_pitch: float, flags: int) -> void:
+	if peer_id == local_peer_id:
+		return
+	_apply_remote_player_state(peer_id, pos, cam_yaw, aim_yaw, aim_pitch, cam_pitch, flags)
+
+
+func _apply_remote_player_state(peer_id: int, pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch: float, cam_pitch: float, flags: int) -> void:
+	if peer_id == local_peer_id:
+		return
+	var avatar = _avatars.get(peer_id)
+	if avatar != null and is_instance_valid(avatar):
+		avatar.apply_network_state(pos, cam_yaw, aim_yaw, aim_pitch, cam_pitch, flags)
+
+
+# ===========================================================================
+# RPC: выстрелы, урон, счёт
+# ===========================================================================
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3) -> void:
+	if not is_hosting:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if _find_roster_entry(sender).is_empty():
+		return
+	_resolve_shot(sender, origin, direction.normalized())
+	_broadcast_shot_fx(sender, origin, end_point)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
+	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
+
+
+## Хост-авторитет: луч по физическому стволу, урон мишени и начисление очков.
+func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3) -> void:
+	var scene := _active_scene()
+	if scene == null:
+		return
+	var player = scene.get_node_or_null("Player")
+	var max_range := 100.0
+	var damage := 25.0
+	if player != null and player.weapon != null:
+		max_range = player.weapon.max_range
+		damage = player.weapon.damage
+
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * max_range)
+	if player != null:
+		query.exclude = [player.get_rid()]
+	query.collide_with_areas = true
+	var hit: Dictionary = scene.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return
+	var collider := hit["collider"] as Object
+	if collider == null or not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
+		return
+	if bool(collider.get("network_replica")):
+		return
+	var applied: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
+	if not applied:
+		return
+	var points := int(collider.call("get_score_value"))
+	_award_points.rpc(shooter_peer_id, points)
+
+
+@rpc("authority", "call_local", "reliable")
+func _award_points(peer_id: int, points: int) -> void:
+	scores[peer_id] = int(scores.get(peer_id, 0)) + points
+	scores_changed.emit(scores.duplicate(true))
+	if peer_id == local_peer_id:
+		var scene := _active_scene()
+		if scene != null:
+			var player = scene.get_node_or_null("Player")
+			if player != null and player.has_method("report_target_hit"):
+				player.report_target_hit(points)
+
+
+func _broadcast_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
+	_rpc_shot_fx.rpc(shooter_peer_id, origin, end_point)
+	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
+
+
+func _play_remote_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
+	if shooter_peer_id == local_peer_id:
+		return
+	var avatar = _avatars.get(shooter_peer_id)
+	if avatar != null and is_instance_valid(avatar):
+		avatar.play_fire_fx(origin, end_point)
+
+
+# ===========================================================================
+# RPC: синхронизация мишеней (хост -> клиенты)
+# ===========================================================================
+
+func _send_target_snapshot(scene: Node) -> void:
+	var targets_root = scene.get_node_or_null("Targets")
+	if targets_root == null:
+		return
+	var names := PackedStringArray()
+	var data := PackedFloat32Array()
+	for child in targets_root.get_children():
+		if not (child is ShootingTarget):
+			continue
+		var target := child as ShootingTarget
+		names.append(String(target.name))
+		var pos := target.global_position
+		data.append(pos.x)
+		data.append(pos.y)
+		data.append(pos.z)
+		data.append(target.get_health())
+		data.append(1.0 if target.is_dead() else 0.0)
+	if names.size() > 0:
+		_rpc_target_snapshot.rpc(names, data)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_target_snapshot(names: PackedStringArray, data: PackedFloat32Array) -> void:
+	var scene := _active_scene()
+	if scene == null:
+		return
+	var targets_root = scene.get_node_or_null("Targets")
+	if targets_root == null:
+		return
+	for i in names.size():
+		var target = targets_root.get_node_or_null(NodePath(names[i]))
+		if target == null or not target.has_method("apply_network_state"):
+			continue
+		var offset := i * 5
+		if offset + 4 >= data.size():
+			break
+		target.apply_network_state(
+			Vector3(data[offset], data[offset + 1], data[offset + 2]),
+			data[offset + 3],
+			data[offset + 4] > 0.5
+		)
+
+
+# ===========================================================================
+# Аватары, спавн, служебные функции
+# ===========================================================================
+
+func _sync_avatars() -> void:
+	if not _in_game or _game_scene == null or not is_instance_valid(_game_scene):
+		return
+	if _avatars_root == null or not is_instance_valid(_avatars_root):
+		_avatars_root = _game_scene.get_node_or_null("RemotePlayers") as Node3D
+		if _avatars_root == null:
+			_avatars_root = Node3D.new()
+			_avatars_root.name = "RemotePlayers"
+			_game_scene.add_child(_avatars_root)
+
+	var seen: Dictionary = {}
+	for entry in roster:
+		var pid := int(entry.get("peer_id", 0))
+		if pid == local_peer_id:
+			continue
+		seen[pid] = true
+		var avatar = _avatars.get(pid)
+		if avatar == null or not is_instance_valid(avatar):
+			avatar = REMOTE_PLAYER_SCRIPT.new()
+			var index := clampi(int(entry.get("index", 0)), 0, SPAWN_POINTS.size() - 1)
+			avatar.setup(pid, str(entry.get("name", "Player")), SPAWN_POINTS[index])
+			_avatars_root.add_child(avatar)
+			_avatars[pid] = avatar
+		else:
+			avatar.set_display_name(str(entry.get("name", "Player")))
+
+	for pid in _avatars.keys():
+		if not seen.has(pid):
+			var old_avatar = _avatars[pid]
+			if is_instance_valid(old_avatar):
+				old_avatar.queue_free()
+			_avatars.erase(pid)
+
+
+func _apply_local_spawn() -> void:
+	if _local_spawn_applied or not _in_game or _game_scene == null or not is_instance_valid(_game_scene):
+		return
+	var entry := _find_roster_entry(local_peer_id)
+	if entry.is_empty():
+		return
+	var player = _game_scene.get_node_or_null("Player")
+	if player == null:
+		return
+	var index := clampi(int(entry.get("index", 0)), 0, SPAWN_POINTS.size() - 1)
+	player.global_position = SPAWN_POINTS[index]
+	player.velocity = Vector3.ZERO
+	player.rotation.y = 0.0
+	player.cam_yaw = 0.0
+	player.aim_yaw = 0.0
+	player.cam_pitch = 0.0
+	player.aim_pitch = 0.0
+	_local_spawn_applied = true
+
+
+func _find_roster_entry(peer_id: int) -> Dictionary:
+	for entry in roster:
+		if int(entry.get("peer_id", 0)) == peer_id:
+			return entry
+	return {}
+
+
+func _next_free_spawn_index() -> int:
+	var used: Array[int] = []
+	for entry in roster:
+		used.append(int(entry.get("index", 0)))
+	for i in SPAWN_POINTS.size():
+		if not used.has(i):
+			return i
+	return -1
+
+
+func _remove_from_roster(peer_id: int) -> void:
+	roster = roster.filter(func(entry) -> bool: return int(entry.get("peer_id", 0)) != peer_id)
+	scores.erase(peer_id)
+
+
+func _active_scene() -> Node:
+	if _game_scene != null and is_instance_valid(_game_scene):
+		return _game_scene
+	return get_tree().current_scene
+
+
+func _cleanup_session() -> void:
+	in_lobby = false
+	is_hosting = false
+	_in_game = false
+	lobby_id = ""
+	roster = []
+	scores = {}
+	_target_send_timer = 0.0
+	_player_send_timer = 0.0
+	_local_spawn_applied = false
+	for pid in _avatars.keys():
+		var avatar = _avatars[pid]
+		if is_instance_valid(avatar):
+			avatar.queue_free()
+	_avatars.clear()
+	_avatars_root = null
+	_game_scene = null
+	lobby_changed.emit("", false)
+	players_changed.emit([])
+	roster_changed.emit([])
+	scores_changed.emit({})
+
+
+func _set_status(code: String, text: String) -> void:
+	status_code = code
+	status_text = text
+	status_changed.emit(text, code)
+
+
+func _idle_status_code() -> String:
+	if not is_eos_transport():
+		return "ready"
+	var hplatform = get_node_or_null("/root/HPlatform")
+	var hauth = get_node_or_null("/root/HAuth")
+	if hplatform != null and hauth != null and hplatform.is_ready() and hauth.is_logged_in():
+		return "ready"
+	return "offline"
+
+
+func _idle_status_text() -> String:
+	if not is_eos_transport():
+		var hm = get_node_or_null("/root/HMultiplayer")
+		return "ТРАНСПОРТ: ENET · ПОРТ %d (РЕЖИМ РАЗРАБОТКИ)" % (int(hm.enet_port) if hm != null else 7777)
+	if _idle_status_code() == "ready":
+		return "EOS: ВХОД ВЫПОЛНЕН · %s" % display_name
+	return "EOS: ВХОД НЕ ВЫПОЛНЕН"
+
+
+func _end_reason_text(reason: int) -> String:
+	match reason:
+		0:
+			return "ВЫ ПОКИНУЛИ СЕССИЮ"
+		1:
+			return "ХОЗЯИН ПОКИНУЛ ИГРУ"
+		2:
+			return "ВАС ИСКЛЮЧИЛИ ИЗ ЛОББИ"
+		3:
+			return "ПОТЕРЯНО СОЕДИНЕНИЕ С СЕТЬЮ"
+		_:
+			return "СЕССИЯ ЗАВЕРШЕНА"
+
+
+func _result_text(result) -> String:
+	if result == null:
+		return "неизвестно"
+	return EOS_API.result_str(result)
+
+
+func _load_credentials() -> Dictionary:
+	var result: Dictionary = {}
+	for key in CRED_KEYS:
+		result[key] = str(ProjectSettings.get_setting("eosg/credentials/" + key, "")).strip_edges()
+	if result["product_name"] == "":
+		result["product_name"] = str(ProjectSettings.get_setting("application/config/name", "SVO2"))
+	if result["product_version"] == "":
+		result["product_version"] = "0.1"
+	# Локальные файлы (не коммитятся): res://eos.cfg, затем user://eos.cfg.
+	for path in ["res://eos.cfg", "user://eos.cfg"]:
+		var cfg := ConfigFile.new()
+		if cfg.load(path) == OK:
+			for key in CRED_KEYS:
+				var value := str(cfg.get_value("eos", key, "")).strip_edges()
+				if value != "":
+					result[key] = value
+	# Переменные окружения имеют наивысший приоритет.
+	for key in CRED_KEYS:
+		var env_value := OS.get_environment("EOS_" + key.to_upper()).strip_edges()
+		if env_value != "":
+			result[key] = env_value
+	return result
+
+
+func _devtool_credential() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--eos-devtool="):
+			return arg.trim_prefix("--eos-devtool=")
+	return OS.get_environment("EOS_DEVTOOL_CREDENTIAL").strip_edges()
+
+
+func _load_display_name() -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://online.cfg") == OK:
+		var saved := str(cfg.get_value("player", "name", "")).strip_edges()
+		if saved != "":
+			return saved
+	return "Player-%03d" % (randi() % 1000)

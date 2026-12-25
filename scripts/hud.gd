@@ -7,9 +7,11 @@ extends CanvasLayer
 
 @onready var _score_label: Label = $ScoreLabel
 @onready var _mode_label: Label = $ModeLabel
+@onready var _net_label: Label = get_node_or_null("NetLabel")
 @onready var _crosshair: Control = $Crosshair
 
 var _score: int = 0
+var _online: Node
 
 
 func _ready() -> void:
@@ -22,6 +24,38 @@ func _ready() -> void:
 		if player.has_method("get_aim_mode"):
 			_on_aim_mode_changed(player.get_aim_mode())
 	_score_label.text = _format_score()
+
+	_online = get_node_or_null("/root/Online")
+	if _online != null:
+		if _online.has_signal("roster_changed"):
+			_online.roster_changed.connect(_on_network_event)
+		if _online.has_signal("scores_changed"):
+			_online.scores_changed.connect(_on_network_event)
+		if _online.has_signal("session_ended"):
+			_online.session_ended.connect(_on_network_event)
+	_refresh_network()
+
+
+func _on_network_event(_arg = null) -> void:
+	_refresh_network()
+
+
+func _refresh_network() -> void:
+	if _net_label == null:
+		return
+	if _online == null or not _online.has_method("is_in_game") or not _online.is_in_game():
+		_net_label.text = ""
+		return
+	var lines: Array[String] = []
+	lines.append("СЕТЬ · " + ("EOS" if _online.is_eos_transport() else "ENET"))
+	var local_id: int = int(_online.get_local_peer_id())
+	for entry in _online.get_roster():
+		var pid := int(entry.get("peer_id", 0))
+		var name_str := str(entry.get("name", "?"))
+		if pid == local_id:
+			name_str = "> " + name_str
+		lines.append("%s  ·  %d" % [name_str, int(_online.get_score(pid))])
+	_net_label.text = "\n".join(lines)
 
 
 func _on_target_hit(points: int) -> void:

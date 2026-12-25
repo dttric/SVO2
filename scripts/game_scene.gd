@@ -8,6 +8,7 @@
 @onready var lens_rect: ColorRect = $Lens/BodycamLens
 
 var _settings: Node
+var _online: Node
 
 
 func _ready() -> void:
@@ -16,6 +17,28 @@ func _ready() -> void:
 	if _settings != null and _settings.has_signal("changed"):
 		_settings.changed.connect(_on_setting_changed)
 	_apply_settings()
+
+	# Сетевая игра (EOS): сообщаем менеджеру о входе в сцену и подписываемся
+	# на завершение сессии (хост покинул игру / потеря соединения).
+	_online = get_node_or_null("/root/Online")
+	if _online != null:
+		if _online.has_signal("session_ended"):
+			_online.session_ended.connect(_on_session_ended)
+		if _online.has_method("on_game_scene_ready"):
+			_online.on_game_scene_ready(self)
+
+
+func _exit_tree() -> void:
+	if _online != null and _online.has_method("on_game_scene_exit"):
+		_online.on_game_scene_exit(self)
+
+
+func _on_session_ended(_reason: String) -> void:
+	if get_tree() == null:
+		return
+	get_tree().paused = false
+	if get_tree().current_scene == self:
+		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
 
 func _on_setting_changed(_key: String, _value) -> void:

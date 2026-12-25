@@ -1,3 +1,9 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+# EOS credentials (never commit real keys)
+/eos.cfg
+eos.cfg
+
+# Godot/EOSG locked library backups
+addons/epic-online-services-godot/bin/windows/~*

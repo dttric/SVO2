@@ -1,33 +1,46 @@
 extends Control
 
-## Главное меню игры: «Играть», «Настройки», «Выход».
+## Главное меню игры: «Играть», «Сетевая игра» (EOS), «Настройки», «Выход».
 ## Тёмный PS1-фон рисуется шейдером menu_background, интерфейс строится кодом.
 
 const MENU_BG_SHADER := preload("res://shaders/menu_background.gdshader")
 const UIStyle = preload("res://scripts/ui_style.gd")
 const SettingsPanel = preload("res://scripts/settings_panel.gd")
+const NetworkPanel = preload("res://scripts/network_panel.gd")
 
 var _bg_material: ShaderMaterial
 var _menu_box: VBoxContainer
 var _settings_holder: CenterContainer
 var _settings_panel
+var _network_holder: CenterContainer
+var _network_panel
+var _notice_label: Label
 var _play_button: Button
+var _online: Node
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_online = get_node_or_null("/root/Online")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_background()
 	_build_menu()
 	_build_settings()
+	_build_network()
+	_refresh_notice()
 	_play_button.call_deferred("grab_focus")
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel") and _settings_holder.visible:
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if _settings_holder.visible:
 		_close_settings()
+		get_viewport().set_input_as_handled()
+	elif _network_holder.visible:
+		_close_network()
 		get_viewport().set_input_as_handled()
 
 
@@ -54,8 +67,8 @@ func _build_menu() -> void:
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 88)
 	margin.add_theme_constant_override("margin_right", 60)
-	margin.add_theme_constant_override("margin_top", 64)
-	margin.add_theme_constant_override("margin_bottom", 40)
+	margin.add_theme_constant_override("margin_top", 56)
+	margin.add_theme_constant_override("margin_bottom", 32)
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -65,7 +78,7 @@ func _build_menu() -> void:
 
 	var title := Label.new()
 	title.text = "SVO2"
-	UIStyle.style_title(title, 136, Color(0.84, 0.81, 0.72))
+	UIStyle.style_title(title, 128, Color(0.84, 0.81, 0.72))
 	column.add_child(title)
 
 	var subtitle := Label.new()
@@ -84,8 +97,13 @@ func _build_menu() -> void:
 	line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	column.add_child(line)
 
+	_notice_label = Label.new()
+	_notice_label.custom_minimum_size = Vector2(0, 22)
+	UIStyle.style_label(_notice_label, 15, Color(0.8, 0.62, 0.42))
+	column.add_child(_notice_label)
+
 	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 52)
+	gap.custom_minimum_size = Vector2(0, 26)
 	column.add_child(gap)
 
 	_menu_box = VBoxContainer.new()
@@ -94,6 +112,7 @@ func _build_menu() -> void:
 
 	_play_button = _make_button("ИГРАТЬ", _on_play_pressed)
 	_menu_box.add_child(_play_button)
+	_menu_box.add_child(_make_button("СЕТЕВАЯ ИГРА (EOS)", _open_network))
 	_menu_box.add_child(_make_button("НАСТРОЙКИ", _open_settings))
 	_menu_box.add_child(_make_button("ВЫХОД", _on_quit_pressed))
 
@@ -102,7 +121,7 @@ func _build_menu() -> void:
 	column.add_child(expand)
 
 	var footer := Label.new()
-	footer.text = "WASD — движение · ПКМ — прицел · V — режим прицела · Esc — пауза   //   v0.5 PS1 EDITION"
+	footer.text = "WASD — движение · ПКМ — прицел · V — режим прицела · Esc — пауза · СЕТЬ: EOS P2P // v0.6"
 	UIStyle.style_label(footer, 14, UIStyle.COLOR_TEXT_DIM)
 	column.add_child(footer)
 
@@ -110,9 +129,9 @@ func _build_menu() -> void:
 func _make_button(text: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(360, 52)
+	button.custom_minimum_size = Vector2(380, 48)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UIStyle.style_button(button, 24)
+	UIStyle.style_button(button, 22)
 	button.pressed.connect(callback)
 	return button
 
@@ -128,6 +147,25 @@ func _build_settings() -> void:
 	_settings_panel.closed.connect(_close_settings)
 
 
+func _build_network() -> void:
+	_network_holder = CenterContainer.new()
+	add_child(_network_holder)
+	_network_holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_network_holder.visible = false
+
+	_network_panel = NetworkPanel.new()
+	_network_holder.add_child(_network_panel)
+	_network_panel.closed.connect(_on_network_closed)
+
+
+func _refresh_notice() -> void:
+	if _online == null or _notice_label == null:
+		return
+	var notice := str(_online.last_notice)
+	_notice_label.text = ("СЕТЬ: " + notice) if notice != "" else ""
+	_notice_label.visible = notice != ""
+
+
 func _open_settings() -> void:
 	_menu_box.visible = false
 	_settings_holder.visible = true
@@ -140,9 +178,44 @@ func _close_settings() -> void:
 	_play_button.grab_focus()
 
 
+func _open_network() -> void:
+	_notice_label.visible = false
+	if _online != null:
+		_online.last_notice = ""
+		_menu_box.visible = false
+		_network_holder.visible = true
+		if _online.has_method("ensure_ready_async"):
+			_online.ensure_ready_async()
+		_network_panel.grab_first_control()
+	else:
+		_menu_box.visible = false
+		_network_holder.visible = true
+		_network_panel.grab_first_control()
+
+
+func _on_network_closed() -> void:
+	_close_network()
+
+
+func _close_network() -> void:
+	_network_holder.visible = false
+	_menu_box.visible = true
+	if _online != null and _online.has_method("is_online") and _online.is_online():
+		await _online.leave_session()
+	if _play_button != null:
+		_play_button.grab_focus()
+
+
+func _leave_if_online() -> void:
+	if _online != null and _online.has_method("is_online") and _online.is_online():
+		await _online.leave_session()
+
+
 func _on_play_pressed() -> void:
+	await _leave_if_online()
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
 func _on_quit_pressed() -> void:
+	await _leave_if_online()
 	get_tree().quit()

@@ -25,6 +25,9 @@ extends StaticBody3D
 @onready var _stand: Node3D = $Visual/Stand
 @onready var _collision: CollisionShape3D = $CollisionShape3D
 
+## Состояние сетевой реплики (клиент): движение/урон/возрождение приходят от хоста.
+var network_replica: bool = false
+
 var _health: float = 0.0
 var _material: ShaderMaterial
 var _base_position: Vector3
@@ -32,6 +35,8 @@ var _elapsed: float = 0.0
 var _dead: bool = false
 var _flash_time_left: float = 0.0
 var _punch_tween: Tween
+var _mp_target_position: Vector3 = Vector3.ZERO
+var _mp_has_position: bool = false
 
 
 func _ready() -> void:
@@ -47,6 +52,11 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if network_replica:
+		# Реплика клиента: плавно догоняем позицию, присланную хостом.
+		if _mp_has_position and move_offset != Vector3.ZERO:
+			global_position = global_position.lerp(_mp_target_position, 1.0 - exp(-18.0 * delta))
+		return
 	if _dead or move_offset == Vector3.ZERO:
 		return
 	_elapsed += delta
@@ -60,9 +70,10 @@ func _process(delta: float) -> void:
 			_material.set_shader_parameter("flash", 0.0)
 
 
-## Вызывается игроком при попадании. Возвращает true, если урон был засчитан.
+## Вызывается игроком/хостом при попадании. Возвращает true, если урон был засчитан.
+## На клиентских репликах урон не применяется — состояние приходит от хоста.
 func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO, _hit_normal: Vector3 = Vector3.ZERO) -> bool:
-	if _dead:
+	if network_replica or _dead:
 		return false
 	_health -= amount
 	_flash()
@@ -73,6 +84,55 @@ func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO, _hit_norm
 
 func get_score_value() -> int:
 	return score_value
+
+
+func get_health() -> float:
+	return _health
+
+
+func is_dead() -> bool:
+	return _dead
+
+
+## Применяет состояние мишени, присланное хостом (вызывается только на клиентах).
+func apply_network_state(pos: Vector3, health: float, dead: bool) -> void:
+	network_replica = true
+	_mp_target_position = pos
+	var first_sync := not _mp_has_position
+	_mp_has_position = true
+	if move_offset == Vector3.ZERO:
+		global_position = pos
+	elif first_sync or global_position.distance_to(pos) > 6.0:
+		global_position = pos
+
+	if health < _health - 0.01:
+		_flash()
+	_health = maxf(health, 0.0)
+
+	if dead and not _dead:
+		_become_dead_remote()
+	elif not dead and _dead:
+		_become_alive_remote()
+
+
+func _become_dead_remote() -> void:
+	_dead = true
+	_collision.set_deferred("disabled", true)
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
+	var tween := create_tween()
+	tween.tween_property(_visual, "scale", Vector3(1.25, 0.0, 1.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+
+
+func _become_alive_remote() -> void:
+	_dead = false
+	_health = max_health
+	_collision.set_deferred("disabled", false)
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
+	_visual.scale = Vector3(1.25, 0.0, 1.0)
+	var tween := create_tween()
+	tween.tween_property(_visual, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _flash() -> void:
