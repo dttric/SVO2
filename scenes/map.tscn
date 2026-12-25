@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/map.gd" id="1_4xfga"]
+
+[sub_resource type="Environment" id="Environment_paxxb"]
+background_mode = 1
+background_color = Color(0.06666667, 0.08627451, 0.101960786, 1)
+ambient_light_source = 1
+
+[node name="Map" type="Node3D" unique_id=62089701]
+script = ExtResource("1_4xfga")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=937394750]
+environment = SubResource("Environment_paxxb")
+
+[node name="MapCamera" type="Camera3D" parent="." unique_id=455626064]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 900, 0)
+projection = 1
+current = true
+size = 1120.0
+near = 1.0
+far = 3000.0
