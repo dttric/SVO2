@@ -1,10 +1,11 @@
-[gd_scene load_steps=42 format=3]
+[gd_scene load_steps=44 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="PackedScene" path="res://scenes/target.tscn" id="2_target"]
 [ext_resource type="Script" path="res://scripts/crosshair.gd" id="3_crosshair_script"]
 [ext_resource type="Script" path="res://scripts/hud.gd" id="4_hud_script"]
 [ext_resource type="Shader" path="res://shaders/floor_grid.gdshader" id="5_floor_shader"]
+[ext_resource type="Shader" path="res://shaders/bodycam_lens.gdshader" id="6_lens_shader"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_main"]
 sky_top_color = Color(0.035, 0.06, 0.16, 1)
@@ -38,6 +39,9 @@ fog_sky_affect = 0.2
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_floor"]
 shader = ExtResource("5_floor_shader")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_bodycam_lens"]
+shader = ExtResource("6_lens_shader")
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
 albedo_color = Color(0.1, 0.115, 0.155, 1)
@@ -558,7 +562,22 @@ move_phase = 3.1
 [node name="Player" parent="." instance=ExtResource("1_player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 15.5)
 
+[node name="Lens" type="CanvasLayer" parent="."]
+layer = 1
+
+[node name="BodycamLens" type="ColorRect" parent="Lens"]
+material = SubResource("ShaderMaterial_bodycam_lens")
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+
 [node name="HUD" type="CanvasLayer" parent="."]
+layer = 2
 script = ExtResource("4_hud_script")
 
 [node name="Crosshair" type="Control" parent="HUD"]
@@ -584,6 +603,19 @@ theme_override_constants/outline_size = 8
 theme_override_font_sizes/font_size = 24
 text = "SVO2 // ТИР"
 
+[node name="ModeLabel" type="Label" parent="HUD"]
+layout_mode = 3
+anchors_preset = 0
+offset_left = 28.0
+offset_top = 54.0
+offset_right = 460.0
+offset_bottom = 80.0
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.85)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 16
+text = "ПРИЦЕЛ · КОЛЛИМАТОР"
+
 [node name="ScoreLabel" type="Label" parent="HUD"]
 layout_mode = 3
 anchors_preset = 1
@@ -608,11 +640,11 @@ anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 24.0
 offset_top = -52.0
-offset_right = 1100.0
+offset_right = 1250.0
 offset_bottom = -22.0
 grow_vertical = 0
 theme_override_colors/font_color = Color(0.85, 0.9, 1, 0.85)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
 theme_override_constants/outline_size = 6
 theme_override_font_sizes/font_size = 17
-text = "WASD — движение    Space — прыжок    Shift — бег    ЛКМ — огонь    Esc — курсор"
+text = "WASD — движение    Space — прыжок    Shift — бег    ЛКМ — огонь    ПКМ — прицел    V — режим прицела    Esc — курсор"

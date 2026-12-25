@@ -1,14 +1,22 @@
 class_name FPSPlayer
 extends CharacterBody3D
 
-## Контроллер игрока для шутера от первого лица.
+## Контроллер игрока для шутера от первого лица в стиле Bodycam.
 ##
-## Управление:
-## WASD — движение, Space — прыжок, Shift — бег вперёд,
-## ЛКМ — огонь, Esc — освободить курсор, клик — вернуть захват курсора.
+## Модуль 1 «Контроллер и камера»:
+##  - движение WASD, бег, прыжок, гравитация;
+##  - свободное прицеливание (Free-Aim / Deadzone): мышь двигает направление
+##    оружия (aim_yaw/aim_pitch), а камера (cam_yaw/cam_pitch) стоит на месте,
+##    пока оружие внутри мёртвой зоны, и плавно догоняет его только у границы;
+##  - походка: фаза шагов для боббинга/тряски камеры и приземление.
+##
+## Камера — BodycamCamera (грудь/правое плечо), оружие — WeaponController
+## (дочерний узел камеры, см. scripts/weapon_controller.gd).
 
 ## Сигнал для HUD: игрок попал по мишени, начислено points очков.
 signal target_hit(points: int)
+## Сигнал для HUD: сменился режим прицеливания (0 — коллиматор, 1 — наклон).
+signal aim_mode_changed(mode: int)
 
 @export_group("Движение")
 @export var walk_speed: float = 5.0
@@ -19,72 +27,113 @@ signal target_hit(points: int)
 @export var air_acceleration: float = 12.0
 @export var gravity_scale: float = 1.0
 
-@export_group("Камера")
-@export var mouse_sensitivity: float = 0.002
-@export_range(-89.0, 0.0) var min_pitch_degrees: float = -89.0
-@export_range(0.0, 89.0) var max_pitch_degrees: float = 89.0
+@export_group("Камера / Free-Aim")
+@export_range(-89.0, 0.0) var min_pitch_degrees: float = -85.0
+@export_range(0.0, 89.0) var max_pitch_degrees: float = 85.0
 
-@export_group("Стрельба")
-@export var fire_rate: float = 8.0
-@export var damage: float = 25.0
-@export var max_range: float = 100.0
-@export var recoil_kick: float = 0.05
+@onready var camera: BodycamCamera = $Bodycam
+@onready var weapon: WeaponController = $Bodycam/WeaponRig
 
-const MUZZLE_FLASH_DURATION: float = 0.05
-const TRACER_DURATION: float = 0.1
-const MAX_RECOIL: float = 0.12
-const RECOIL_RECOVERY: float = 0.6
+# --- Публичное состояние прицеливания (радианы) ---
+## Куда целится оружие (обновляется мышью напрямую).
+var aim_yaw: float = 0.0
+var aim_pitch: float = 0.0
+## Куда смотрит камера (догоняет aim только у границы мёртвой зоны).
+var cam_yaw: float = 0.0
+var cam_pitch: float = 0.0
 
-@onready var head: Node3D = $Head
-@onready var camera: Camera3D = $Head/Camera3D
-@onready var weapon: Node3D = $Head/Camera3D/Weapon
-@onready var muzzle: Marker3D = $Head/Camera3D/Weapon/Muzzle
-@onready var muzzle_flash: Node3D = $Head/Camera3D/Weapon/Muzzle/MuzzleFlash
+# --- Состояние для камеры и оружия ---
+var input_enabled: bool = true
+var is_sprinting: bool = false
+var strafe_input: float = 0.0
+var step_phase: float = 0.0
 
 var _gravity: float = 9.8
-var _weapon_rest_position: Vector3
-var _fire_cooldown: float = 0.0
-var _muzzle_flash_time_left: float = 0.0
-var _recoil: float = 0.0
+var _mouse_motion: Vector2 = Vector2.ZERO
+var _was_on_floor: bool = true
+var _fall_speed: float = 0.0
 
 
 func _ready() -> void:
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
-	_weapon_rest_position = weapon.position
-	_capture_mouse()
+	weapon.aim_mode_changed.connect(_on_weapon_aim_mode_changed)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_look_at_mouse(event as InputEventMouseMotion)
+	if event is InputEventMouseMotion and input_enabled:
+		var motion := event as InputEventMouseMotion
+		_mouse_motion += motion.relative
+		weapon.add_mouse_motion(motion.relative)
 	elif event.is_action_pressed("ui_cancel"):
+		input_enabled = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseButton and event.is_pressed() and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		_capture_mouse()
+	elif event is InputEventMouseButton and event.is_pressed() and not input_enabled:
+		input_enabled = true
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
+	# 1. Ввод мыши двигает прицел оружия; камера подтягивается через deadzone.
+	if input_enabled and _mouse_motion != Vector2.ZERO:
+		_apply_look_input(_mouse_motion)
+		_mouse_motion = Vector2.ZERO
+	_update_free_aim_camera(delta)
+
+	# 2. Движение тела.
 	_handle_jump()
 	_apply_gravity(delta)
 	_handle_movement(delta)
+
+	_was_on_floor = is_on_floor()
+	_fall_speed = -velocity.y
 	move_and_slide()
-	_update_weapon(delta)
+
+	# 3. Корпус поворачивается за камерой; фаза шагов и приземление — для тряски.
+	rotation.y = cam_yaw
+	_update_footsteps(delta)
 
 
-func _capture_mouse() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+## Переводит пиксели мыши в углы прицеливания оружия.
+func _apply_look_input(relative: Vector2) -> void:
+	var sensitivity := weapon.mouse_sensitivity * weapon.get_sensitivity_multiplier()
+	aim_yaw = wrapf(aim_yaw - relative.x * sensitivity, -PI, PI)
+	aim_pitch = clampf(aim_pitch - relative.y * sensitivity, deg_to_rad(min_pitch_degrees), deg_to_rad(max_pitch_degrees))
 
 
-func _look_at_mouse(motion: InputEventMouseMotion) -> void:
-	# Поворот тела по горизонтали, головы — по вертикали с ограничением наклона.
-	rotate_y(-motion.relative.x * mouse_sensitivity)
-	head.rotate_x(-motion.relative.y * mouse_sensitivity)
-	head.rotation.x = clampf(head.rotation.x, deg_to_rad(min_pitch_degrees), deg_to_rad(max_pitch_degrees))
+## Free-Aim / Deadzone.
+## Пока разница между aim и cam внутри мёртвой зоны — камера неподвижна.
+## Как только оружие выходит за границу, цель камеры ставится на границу
+## (aim - deadzone) и камера плавно догоняет её (экспоненциальный сглаживатель).
+func _update_free_aim_camera(delta: float) -> void:
+	var dz: Vector2 = weapon.get_deadzone_radians()
+	var follow_speed: float = weapon.get_camera_follow_speed()
+	var follow := 1.0 - exp(-follow_speed * delta)
+
+	# --- Yaw ---
+	var target_cam_yaw := cam_yaw
+	var yaw_offset := wrapf(aim_yaw - cam_yaw, -PI, PI)
+	if yaw_offset > dz.x:
+		target_cam_yaw = aim_yaw - dz.x
+	elif yaw_offset < -dz.x:
+		target_cam_yaw = aim_yaw + dz.x
+	cam_yaw = wrapf(lerp_angle(cam_yaw, target_cam_yaw, follow), -PI, PI)
+
+	# --- Pitch ---
+	var max_pitch := deg_to_rad(max_pitch_degrees)
+	var min_pitch := deg_to_rad(min_pitch_degrees)
+	var target_cam_pitch := cam_pitch
+	var pitch_offset := aim_pitch - cam_pitch
+	if pitch_offset > dz.y:
+		target_cam_pitch = aim_pitch - dz.y
+	elif pitch_offset < -dz.y:
+		target_cam_pitch = aim_pitch + dz.y
+	cam_pitch = clampf(lerpf(cam_pitch, target_cam_pitch, follow), min_pitch, max_pitch)
 
 
 func _handle_jump() -> void:
-	if Input.is_action_just_pressed("jump") and is_on_floor():
+	if input_enabled and Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = jump_velocity
 
 
@@ -95,8 +144,13 @@ func _apply_gravity(delta: float) -> void:
 
 func _handle_movement(delta: float) -> void:
 	var input_direction := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := (transform.basis * Vector3(input_direction.x, 0.0, input_direction.y)).normalized()
-	var is_sprinting := Input.is_action_pressed("sprint") and input_direction.y < 0.0
+	if not input_enabled:
+		input_direction = Vector2.ZERO
+	strafe_input = input_direction.x
+
+	# Движение относительно направления камеры (yaw корня = cam_yaw).
+	var direction := (Basis(Vector3.UP, cam_yaw) * Vector3(input_direction.x, 0.0, input_direction.y)).normalized()
+	is_sprinting = Input.is_action_pressed("sprint") and input_direction.y < 0.0 and input_enabled
 	var target_speed := sprint_speed if is_sprinting else walk_speed
 
 	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)
@@ -110,80 +164,39 @@ func _handle_movement(delta: float) -> void:
 	velocity.z = horizontal_velocity.z
 
 
-func _update_weapon(delta: float) -> void:
-	_fire_cooldown = maxf(_fire_cooldown - delta, 0.0)
+## Фаза шагов (одна ступня = PI радиан) и события шага/приземления для камеры.
+func _update_footsteps(delta: float) -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and speed > 0.5:
+		var step_length := lerpf(1.5, 2.4, clampf(speed / maxf(sprint_speed, 0.01), 0.0, 1.0))
+		var phase_before := step_phase
+		step_phase += speed * delta / step_length * PI
+		if floori(step_phase / PI) != floori(phase_before / PI):
+			if camera != null:
+				camera.on_footstep(is_sprinting or speed > walk_speed * 1.15)
 
-	if _muzzle_flash_time_left > 0.0:
-		_muzzle_flash_time_left -= delta
-		if _muzzle_flash_time_left <= 0.0:
-			muzzle_flash.visible = false
-
-	_recoil = move_toward(_recoil, 0.0, RECOIL_RECOVERY * delta)
-	weapon.position = _weapon_rest_position + Vector3(0.0, 0.0, _recoil)
-
-	# Стреляем только при захваченном курсоре, чтобы клик по меню не считался выстрелом.
-	var can_shoot := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	if can_shoot and Input.is_action_pressed("shoot") and _fire_cooldown <= 0.0:
-		_fire()
-		_fire_cooldown = 1.0 / maxf(fire_rate, 0.01)
+	if is_on_floor() and not _was_on_floor and _fall_speed > 1.5:
+		if camera != null:
+			camera.on_land(_fall_speed)
 
 
-func _fire() -> void:
-	_show_muzzle_flash()
-	_recoil = minf(_recoil + recoil_kick, MAX_RECOIL)
+# --- Интерфейс для оружия, HUD и прицела ---
 
-	var ray_start := camera.global_position
-	var ray_end := ray_start - camera.global_transform.basis.z * max_range
-	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
-	query.exclude = [get_rid()]
-	query.collide_with_areas = true
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-
-	var tracer_end := ray_end
-	if not hit.is_empty():
-		tracer_end = hit["position"]
-		var collider := hit["collider"] as Object
-		if collider != null and collider.has_method("take_damage"):
-			var damaged: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
-			if damaged and collider.has_method("get_score_value"):
-				target_hit.emit(int(collider.call("get_score_value")))
-
-	_spawn_tracer(muzzle.global_position, tracer_end)
+func report_target_hit(points: int) -> void:
+	target_hit.emit(points)
 
 
-func _show_muzzle_flash() -> void:
-	muzzle_flash.visible = true
-	muzzle_flash.rotation.z = randf() * TAU
-	muzzle_flash.scale = Vector3.ONE * randf_range(0.8, 1.2)
-	_muzzle_flash_time_left = MUZZLE_FLASH_DURATION
+func _on_weapon_aim_mode_changed(mode: int) -> void:
+	aim_mode_changed.emit(mode)
 
 
-func _spawn_tracer(from: Vector3, to: Vector3) -> void:
-	var distance := from.distance_to(to)
-	if distance < 0.1:
-		return
+func get_aim_screen_position() -> Vector2:
+	return weapon.get_aim_screen_position()
 
-	var tracer_mesh := BoxMesh.new()
-	tracer_mesh.size = Vector3(0.02, 0.02, distance)
-	var tracer_material := StandardMaterial3D.new()
-	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tracer_material.albedo_color = Color(1.0, 0.82, 0.35, 0.9)
-	tracer_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tracer_mesh.material = tracer_material
 
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = tracer_mesh
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+func get_ads_blend() -> float:
+	return weapon.ads_blend
 
-	var parent: Node = get_tree().current_scene
-	if parent == null:
-		parent = get_parent()
-	parent.add_child(tracer)
 
-	var direction := (to - from).normalized()
-	var up := Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT
-	tracer.global_transform = Transform3D(Basis.looking_at(direction, up), (from + to) * 0.5)
-
-	var tween := tracer.create_tween()
-	tween.tween_property(tracer_material, "albedo_color:a", 0.0, TRACER_DURATION)
-	tween.tween_callback(tracer.queue_free)
+func get_aim_mode() -> int:
+	return weapon.aim_mode

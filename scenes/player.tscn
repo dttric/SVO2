@@ -1,27 +1,49 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=29 format=3]
 
 [ext_resource type="Script" path="res://scripts/player.gd" id="1_player_script"]
+[ext_resource type="Script" path="res://scripts/bodycam_camera.gd" id="2_bodycam_script"]
+[ext_resource type="Script" path="res://scripts/weapon_controller.gd" id="3_weapon_script"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
 height = 1.8
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gun"]
-albedo_color = Color(0.13, 0.14, 0.16, 1)
-metallic = 0.6
-roughness = 0.45
+[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_bodycam"]
+exposure_multiplier = 1.0
+auto_exposure_enabled = true
+auto_exposure_scale = 0.4
+auto_exposure_speed = 0.9
+auto_exposure_min_sensitivity = 40.0
+auto_exposure_max_sensitivity = 800.0
 
-[sub_resource type="BoxMesh" id="BoxMesh_gun_body"]
-material = SubResource("StandardMaterial3D_gun")
-size = Vector3(0.1, 0.11, 0.42)
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gun_metal"]
+albedo_color = Color(0.045, 0.05, 0.058, 1)
+metallic = 0.75
+roughness = 0.38
 
-[sub_resource type="BoxMesh" id="BoxMesh_gun_barrel"]
-material = SubResource("StandardMaterial3D_gun")
-size = Vector3(0.04, 0.04, 0.3)
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gun_polymer"]
+albedo_color = Color(0.055, 0.058, 0.062, 1)
+roughness = 0.68
 
-[sub_resource type="BoxMesh" id="BoxMesh_gun_grip"]
-material = SubResource("StandardMaterial3D_gun")
-size = Vector3(0.07, 0.16, 0.08)
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_handguard"]
+albedo_color = Color(0.3, 0.25, 0.18, 1)
+metallic = 0.1
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_glove"]
+albedo_color = Color(0.045, 0.045, 0.05, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sleeve"]
+albedo_color = Color(0.14, 0.15, 0.12, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_red_emissive"]
+albedo_color = Color(0.2, 0.02, 0.02, 1)
+roughness = 0.3
+emission_enabled = true
+emission = Color(1, 0.07, 0.04, 1)
+emission_energy_multiplier = 8.0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_flash"]
 shading_mode = 0
@@ -30,10 +52,80 @@ emission_enabled = true
 emission = Color(1, 0.6, 0.2, 1)
 emission_energy_multiplier = 4.0
 
+[sub_resource type="BoxMesh" id="BoxMesh_receiver"]
+material = SubResource("StandardMaterial3D_gun_metal")
+size = Vector3(0.075, 0.1, 0.28)
+
+[sub_resource type="BoxMesh" id="BoxMesh_handguard"]
+material = SubResource("StandardMaterial3D_handguard")
+size = Vector3(0.062, 0.075, 0.24)
+
+[sub_resource type="BoxMesh" id="BoxMesh_stock"]
+material = SubResource("StandardMaterial3D_gun_polymer")
+size = Vector3(0.055, 0.085, 0.16)
+
+[sub_resource type="BoxMesh" id="BoxMesh_grip"]
+material = SubResource("StandardMaterial3D_gun_polymer")
+size = Vector3(0.05, 0.12, 0.062)
+
+[sub_resource type="BoxMesh" id="BoxMesh_magazine"]
+material = SubResource("StandardMaterial3D_gun_metal")
+size = Vector3(0.045, 0.14, 0.075)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_barrel"]
+material = SubResource("StandardMaterial3D_gun_metal")
+top_radius = 0.013
+bottom_radius = 0.013
+height = 0.19
+radial_segments = 16
+rings = 1
+
+[sub_resource type="BoxMesh" id="BoxMesh_sight_base"]
+material = SubResource("StandardMaterial3D_gun_metal")
+size = Vector3(0.036, 0.024, 0.11)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sight_post"]
+material = SubResource("StandardMaterial3D_gun_polymer")
+size = Vector3(0.006, 0.05, 0.035)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sight_top"]
+material = SubResource("StandardMaterial3D_gun_polymer")
+size = Vector3(0.05, 0.006, 0.035)
+
+[sub_resource type="SphereMesh" id="SphereMesh_red_dot"]
+material = SubResource("StandardMaterial3D_red_emissive")
+radius = 0.007
+height = 0.014
+radial_segments = 12
+rings = 6
+
+[sub_resource type="BoxMesh" id="BoxMesh_foregrip"]
+material = SubResource("StandardMaterial3D_gun_polymer")
+size = Vector3(0.04, 0.07, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_laser_module"]
+material = SubResource("StandardMaterial3D_gun_metal")
+size = Vector3(0.03, 0.03, 0.085)
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_forearm"]
+material = SubResource("StandardMaterial3D_sleeve")
+radius = 0.045
+height = 0.42
+radial_segments = 16
+rings = 4
+
+[sub_resource type="BoxMesh" id="BoxMesh_hand"]
+material = SubResource("StandardMaterial3D_glove")
+size = Vector3(0.075, 0.085, 0.11)
+
 [sub_resource type="SphereMesh" id="SphereMesh_flash"]
 material = SubResource("StandardMaterial3D_flash")
 radius = 0.06
 height = 0.12
+
+[sub_resource type="BoxMesh" id="BoxMesh_laser_beam"]
+material = SubResource("StandardMaterial3D_red_emissive")
+size = Vector3(1, 1, 1)
 
 [node name="Player" type="CharacterBody3D"]
 script = ExtResource("1_player_script")
@@ -42,42 +134,145 @@ script = ExtResource("1_player_script")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 shape = SubResource("CapsuleShape3D_player")
 
-[node name="Head" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
-
-[node name="Camera3D" type="Camera3D" parent="Head"]
+[node name="Bodycam" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.16, 1.38, -0.02)
+attributes = SubResource("CameraAttributesPractical_bodycam")
 current = true
-fov = 85.0
-near = 0.05
+fov = 105.0
+near = 0.03
+script = ExtResource("2_bodycam_script")
 
-[node name="Weapon" type="Node3D" parent="Head/Camera3D"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.26, -0.22, -0.42)
+[node name="WeaponRig" type="Node3D" parent="Bodycam"]
+transform = Transform3D(0.9945219, 0.104528464, 0, -0.104528464, 0.9945219, 0, 0, 0, 1, 0.2, -0.18, -0.3)
+script = ExtResource("3_weapon_script")
 
-[node name="GunBody" type="MeshInstance3D" parent="Head/Camera3D/Weapon"]
+[node name="Receiver" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.012, -0.02)
 cast_shadow = 0
-mesh = SubResource("BoxMesh_gun_body")
+mesh = SubResource("BoxMesh_receiver")
 
-[node name="GunBarrel" type="MeshInstance3D" parent="Head/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.025, -0.32)
+[node name="Handguard" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.004, -0.275)
 cast_shadow = 0
-mesh = SubResource("BoxMesh_gun_barrel")
+mesh = SubResource("BoxMesh_handguard")
 
-[node name="GunGrip" type="MeshInstance3D" parent="Head/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.11, 0.12)
+[node name="Barrel" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.015, -0.45)
 cast_shadow = 0
-mesh = SubResource("BoxMesh_gun_grip")
+mesh = SubResource("CylinderMesh_barrel")
 
-[node name="Muzzle" type="Marker3D" parent="Head/Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.025, -0.5)
+[node name="Stock" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.025, 0.18)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_stock")
 
-[node name="MuzzleFlash" type="Node3D" parent="Head/Camera3D/Weapon/Muzzle"]
+[node name="Grip" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 0.95105654, 0.309017, 0, -0.309017, 0.95105654, 0, -0.115, 0.075)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_grip")
+
+[node name="Magazine" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 0.99026805, -0.1391731, 0, 0.1391731, 0.99026805, 0, -0.135, -0.08)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_magazine")
+
+[node name="SightBase" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.048, -0.03)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_sight_base")
+
+[node name="SightPostLeft" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.023, 0.085, -0.035)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_sight_post")
+
+[node name="SightPostRight" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.023, 0.085, -0.035)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_sight_post")
+
+[node name="SightTop" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.112, -0.035)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_sight_top")
+
+[node name="RedDotMesh" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, -0.025)
+cast_shadow = 0
+mesh = SubResource("SphereMesh_red_dot")
+
+[node name="RedDot" type="Marker3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, -0.025)
+
+[node name="Foregrip" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.078, -0.28)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_foregrip")
+
+[node name="LaserModule" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.045, 0.02, -0.31)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_laser_module")
+
+[node name="LightModule" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.035, -0.33)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_laser_module")
+
+[node name="RightHand" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 0.9702957, 0.2419219, 0, -0.2419219, 0.9702957, 0.005, -0.115, 0.085)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_hand")
+
+[node name="RightForearm" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(0.82707185, 0.26970348, -0.49316546, -0.26970348, -0.5793631, -0.7691544, -0.49316546, 0.7691544, -0.4064349, 0.06663773, -0.24166623, 0.2615224)
+cast_shadow = 0
+mesh = SubResource("CapsuleMesh_forearm")
+
+[node name="LeftHand" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.015, -0.06, -0.275)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_hand")
+
+[node name="LeftForearm" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(0.83117527, -0.22941571, 0.5064742, 0.22941571, -0.6882472, -0.68824714, 0.5064742, 0.68824714, -0.51942253, -0.0681773, -0.21953191, -0.1254681)
+cast_shadow = 0
+mesh = SubResource("CapsuleMesh_forearm")
+
+[node name="Muzzle" type="Marker3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.015, -0.545)
+
+[node name="MuzzleFlash" type="Node3D" parent="Bodycam/WeaponRig/Muzzle"]
 visible = false
 
-[node name="FlashMesh" type="MeshInstance3D" parent="Head/Camera3D/Weapon/Muzzle/MuzzleFlash"]
+[node name="FlashMesh" type="MeshInstance3D" parent="Bodycam/WeaponRig/Muzzle/MuzzleFlash"]
 cast_shadow = 0
 mesh = SubResource("SphereMesh_flash")
 
-[node name="FlashLight" type="OmniLight3D" parent="Head/Camera3D/Weapon/Muzzle/MuzzleFlash"]
+[node name="FlashLight" type="OmniLight3D" parent="Bodycam/WeaponRig/Muzzle/MuzzleFlash"]
 light_color = Color(1, 0.76, 0.38, 1)
 light_energy = 3.0
 omni_range = 6.0
+
+[node name="LaserOrigin" type="Marker3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.045, 0.02, -0.36)
+
+[node name="Flashlight" type="SpotLight3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.035, -0.37)
+light_color = Color(0.9, 0.95, 1, 1)
+light_energy = 5.0
+spot_range = 28.0
+spot_attenuation = 1.0
+spot_angle = 24.0
+spot_angle_attenuation = 1.0
+
+[node name="LaserBeam" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+visible = false
+cast_shadow = 0
+mesh = SubResource("BoxMesh_laser_beam")
+
+[node name="LaserDot" type="MeshInstance3D" parent="Bodycam/WeaponRig"]
+transform = Transform3D(4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0)
+visible = false
+cast_shadow = 0
+mesh = SubResource("SphereMesh_red_dot")
