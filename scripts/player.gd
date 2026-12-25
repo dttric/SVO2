@@ -7,6 +7,9 @@ extends CharacterBody3D
 ## WASD — движение, Space — прыжок, Shift — бег вперёд,
 ## ЛКМ — огонь, Esc — освободить курсор, клик — вернуть захват курсора.
 
+## Сигнал для HUD: игрок попал по мишени, начислено points очков.
+signal target_hit(points: int)
+
 @export_group("Движение")
 @export var walk_speed: float = 5.0
 @export var sprint_speed: float = 8.0
@@ -141,7 +144,9 @@ func _fire() -> void:
 		tracer_end = hit["position"]
 		var collider := hit["collider"] as Object
 		if collider != null and collider.has_method("take_damage"):
-			collider.call("take_damage", damage, hit["position"], hit["normal"])
+			var damaged: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
+			if damaged and collider.has_method("get_score_value"):
+				target_hit.emit(int(collider.call("get_score_value")))
 
 	_spawn_tracer(muzzle.global_position, tracer_end)
 

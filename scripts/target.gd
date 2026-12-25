@@ -1,62 +1,112 @@
 class_name ShootingTarget
 extends StaticBody3D
 
-## Мишень для проверки стрельбы.
-## Игрок попадает в неё лучом и вызывает take_damage(); при нуле здоровья мишень исчезает.
+## Мишень для стрельбы.
+## Игрок попадает в неё лучом и вызывает take_damage(); при нуле здоровья
+## мишень складывается. Если задан respawn_time > 0, она появляется снова,
+## иначе удаляется из сцены. Мишень может двигаться по синусоиде (move_offset).
 
 @export var max_health: float = 100.0
+## Сколько очков начисляется игроку за каждое попадание.
+@export var score_value: int = 10
+## Через сколько секунд мишень вернётся после уничтожения. 0 — не возвращается.
+@export var respawn_time: float = 0.0
+## Показывать ли стойку-подставку (для висящих и движущихся мишеней — нет).
+@export var show_stand: bool = true
+## Амплитуда движения по осям (X, Y, Z) в метрах. Нулевой вектор — мишень неподвижна.
+@export var move_offset: Vector3 = Vector3.ZERO
+## Скорость движения, рад/с.
+@export var move_speed: float = 1.2
+## Начальная фаза движения, рад.
+@export var move_phase: float = 0.0
 
-@onready var _mesh: MeshInstance3D = $MeshInstance3D
+@onready var _visual: Node3D = $Visual
+@onready var _board: MeshInstance3D = $Visual/Board
+@onready var _stand: Node3D = $Visual/Stand
+@onready var _collision: CollisionShape3D = $CollisionShape3D
 
 var _health: float = 0.0
-var _material: StandardMaterial3D
-var _base_color: Color = Color.WHITE
+var _material: ShaderMaterial
+var _base_position: Vector3
+var _elapsed: float = 0.0
+var _dead: bool = false
 var _flash_time_left: float = 0.0
-var _flash_tween: Tween
+var _punch_tween: Tween
 
 
 func _ready() -> void:
 	_health = max_health
-	var active_material := _mesh.get_active_material(0)
-	if active_material is StandardMaterial3D:
+	_base_position = global_position
+	_elapsed = move_phase
+	if not show_stand:
+		_stand.hide()
+	var active_material := _board.get_active_material(0)
+	if active_material is ShaderMaterial:
 		_material = active_material.duplicate()
-		_base_color = _material.albedo_color
-		_mesh.material_override = _material
+		_board.material_override = _material
+
+
+func _physics_process(delta: float) -> void:
+	if _dead or move_offset == Vector3.ZERO:
+		return
+	_elapsed += delta
+	global_position = _base_position + move_offset * sin(_elapsed * move_speed)
 
 
 func _process(delta: float) -> void:
 	if _flash_time_left > 0.0:
 		_flash_time_left -= delta
-		if _flash_time_left <= 0.0 and _material != null and _health > 0.0:
-			_material.albedo_color = _base_color
+		if _flash_time_left <= 0.0 and _material != null:
+			_material.set_shader_parameter("flash", 0.0)
 
 
-func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO, _hit_normal: Vector3 = Vector3.ZERO) -> void:
-	if _health <= 0.0:
-		return
+## Вызывается игроком при попадании. Возвращает true, если урон был засчитан.
+func take_damage(amount: float, _hit_position: Vector3 = Vector3.ZERO, _hit_normal: Vector3 = Vector3.ZERO) -> bool:
+	if _dead:
+		return false
 	_health -= amount
 	_flash()
 	if _health <= 0.0:
 		_die()
+	return true
+
+
+func get_score_value() -> int:
+	return score_value
 
 
 func _flash() -> void:
+	_flash_time_left = 0.12
 	if _material != null:
-		_material.albedo_color = Color.WHITE
-	_flash_time_left = 0.1
+		_material.set_shader_parameter("flash", 1.0)
 
-	if _flash_tween != null and _flash_tween.is_valid():
-		_flash_tween.kill()
-	_mesh.scale = Vector3(1.08, 0.94, 1.08)
-	_flash_tween = create_tween()
-	_flash_tween.tween_property(_mesh, "scale", Vector3.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
+	_visual.scale = Vector3(1.12, 0.9, 1.0)
+	_punch_tween = create_tween()
+	_punch_tween.tween_property(_visual, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _die() -> void:
-	set_process(false)
-	$CollisionShape3D.set_deferred("disabled", true)
-	if _flash_tween != null and _flash_tween.is_valid():
-		_flash_tween.kill()
+	_dead = true
+	_collision.set_deferred("disabled", true)
+	if _punch_tween != null and _punch_tween.is_valid():
+		_punch_tween.kill()
 	var tween := create_tween()
-	tween.tween_property(_mesh, "scale", Vector3(0.01, 0.01, 0.01), 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-	tween.tween_callback(queue_free)
+	tween.tween_property(_visual, "scale", Vector3(1.25, 0.0, 1.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	if respawn_time > 0.0:
+		tween.tween_callback(_respawn_after_delay)
+	else:
+		tween.tween_callback(queue_free)
+
+
+func _respawn_after_delay() -> void:
+	await get_tree().create_timer(respawn_time).timeout
+	if not is_inside_tree():
+		return
+	_dead = false
+	_health = max_health
+	_collision.set_deferred("disabled", false)
+	_visual.scale = Vector3(1.25, 0.0, 1.0)
+	var tween := create_tween()
+	tween.tween_property(_visual, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
