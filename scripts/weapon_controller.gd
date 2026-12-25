@@ -16,6 +16,11 @@ extends Node3D
 ##     а не из центра экрана.
 
 signal aim_mode_changed(mode: int)
+## Текущее количество патронов в магазине и в запасе (для HUD).
+signal ammo_changed(current: int, reserve: int)
+signal reload_started(duration: float)
+signal reload_finished()
+signal dry_fired()
 
 enum AimMode { CLASSIC = 0, CANTED = 1 }
 
@@ -97,6 +102,24 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 @export var wall_retract_speed: float = 28.0
 @export var wall_return_speed: float = 9.0
 
+@export_group("Патроны и перезарядка")
+## Ёмкость магазина (без патрона в патроннике).
+@export var magazine_size: int = 30
+## Начальный запас патронов.
+@export var reserve_ammo_start: int = 120
+## Время перезарядки, сек.
+@export var reload_time: float = 2.0
+## +1 патрон в патроннике при тактической перезарядке (магазин был непуст).
+@export var chamber_round_enabled: bool = true
+## Автоматически начинать перезарядку после опустошения магазина.
+@export var auto_reload_on_empty: bool = false
+
+@export_group("Трассеры")
+## Время плавного затухания трассера, сек (0.1–0.25).
+@export var tracer_fade_duration: float = 0.16
+@export var tracer_thickness: float = 0.018
+@export_range(0.0, 1.0) var tracer_start_alpha: float = 0.85
+
 @export_group("ЛЦУ и фонарик")
 @export var laser_enabled_in_canted_ads: bool = true
 @export var laser_max_range: float = 60.0
@@ -111,8 +134,12 @@ var wall_retract: float = 0.0
 var last_shot_origin: Vector3 = Vector3.ZERO
 var last_shot_direction: Vector3 = Vector3.ZERO
 
+# --- Патроны ---
+var current_ammo: int = 0
+var reserve_ammo: int = 0
+var is_reloading: bool = false
+
 const MUZZLE_FLASH_DURATION: float = 0.05
-const TRACER_DURATION: float = 0.1
 
 @onready var muzzle: Marker3D = $Muzzle
 @onready var muzzle_flash: Node3D = $Muzzle/MuzzleFlash
@@ -148,6 +175,14 @@ var _wall_shape: SphereShape3D
 var _fire_cooldown: float = 0.0
 var _muzzle_flash_time_left: float = 0.0
 
+var _chambered: bool = false
+var _reload_time_left: float = 0.0
+var _reload_needed: int = 0
+var _reload_target_capacity: int = 0
+var _reload_chamber_after: bool = false
+var _dry_fire_player: AudioStreamPlayer
+var _dry_fire_stream: AudioStreamWAV
+
 
 func _ready() -> void:
 	_camera = get_parent() as Camera3D
@@ -165,8 +200,18 @@ func _ready() -> void:
 	laser_dot.visible = false
 	flashlight.visible = false
 
+	# Патроны и звук пустого щелчка (генерируется процедурно, без внешних файлов).
+	_init_ammo()
+	_dry_fire_player = AudioStreamPlayer.new()
+	_dry_fire_player.name = "DryFirePlayer"
+	_dry_fire_stream = _make_dry_fire_stream()
+	_dry_fire_player.stream = _dry_fire_stream
+	_dry_fire_player.volume_db = -6.0
+	add_child(_dry_fire_player)
+
 	position = hip_position
 	rotation = _hip_rot
+	ammo_changed.emit(current_ammo, reserve_ammo)
 
 
 func _to_radians(degrees: Vector3) -> Vector3:
@@ -222,6 +267,106 @@ func set_aim_mode(mode: int) -> void:
 	aim_mode_changed.emit(aim_mode)
 
 
+# ---------------------------------------------------------------------------
+# Патроны и перезарядка
+# ---------------------------------------------------------------------------
+
+func _init_ammo() -> void:
+	reserve_ammo = maxi(reserve_ammo_start, 0)
+	_chambered = chamber_round_enabled
+	current_ammo = get_magazine_capacity()
+	is_reloading = false
+	_reload_time_left = 0.0
+
+
+## Текущая ёмкость: magazine_size (+1, если включён патрон в патроннике и он дослан).
+func get_magazine_capacity() -> int:
+	return maxi(magazine_size, 0) + (1 if chamber_round_enabled and _chambered else 0)
+
+
+## Можно ли сейчас начать перезарядку.
+func can_reload() -> bool:
+	if is_reloading or reserve_ammo <= 0:
+		return false
+	return current_ammo < _potential_reload_capacity()
+
+
+func _potential_reload_capacity() -> int:
+	# При непустом магазине тактическая перезарядка досылает патрон в патронник (+1).
+	var tactical := current_ammo > 0
+	return maxi(magazine_size, 0) + (1 if chamber_round_enabled and tactical else 0)
+
+
+## Начать перезарядку (R). Возвращает true, если перезарядка запущена.
+## Тактическая (current_ammo > 0): из запаса берётся только недостающее до
+## magazine_size + 1. Пустая: до magazine_size.
+func start_reload() -> bool:
+	if is_reloading or reserve_ammo <= 0:
+		return false
+	var tactical := current_ammo > 0
+	var target_capacity := _potential_reload_capacity()
+	var needed := target_capacity - current_ammo
+	if needed <= 0:
+		return false
+	needed = mini(needed, reserve_ammo)
+	_reload_needed = needed
+	_reload_target_capacity = target_capacity
+	_reload_chamber_after = chamber_round_enabled and tactical
+	_reload_time_left = maxf(reload_time, 0.01)
+	is_reloading = true
+	reload_started.emit(_reload_time_left)
+	return true
+
+
+func _finish_reload() -> void:
+	is_reloading = false
+	_reload_time_left = 0.0
+	var loaded := mini(_reload_needed, reserve_ammo)
+	reserve_ammo -= loaded
+	current_ammo = mini(current_ammo + loaded, _reload_target_capacity)
+	_chambered = _reload_chamber_after
+	_reload_needed = 0
+	ammo_changed.emit(current_ammo, reserve_ammo)
+	reload_finished.emit()
+
+
+func _update_reload(delta: float) -> void:
+	if Input.is_action_just_pressed("reload") and _player != null and _player.input_enabled:
+		start_reload()
+	if not is_reloading:
+		return
+	_reload_time_left -= delta
+	if _reload_time_left <= 0.0:
+		_finish_reload()
+
+
+func _play_dry_fire() -> void:
+	dry_fired.emit()
+	if _dry_fire_player != null:
+		_dry_fire_player.play()
+
+
+## Процедурный короткий щелчок курка по пустому магазину (AudioStreamWAV).
+func _make_dry_fire_stream() -> AudioStreamWAV:
+	var rate := 44100
+	var sample_count := int(rate * 0.045)
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1337
+	for i in sample_count:
+		var t := float(i) / float(rate)
+		var envelope := exp(-t * 95.0)
+		var sample := (sin(TAU * 2400.0 * t) * 0.55 + rng.randf_range(-1.0, 1.0) * 0.45) * envelope
+		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = rate
+	stream.stereo = false
+	stream.data = data
+	return stream
+
+
 ## Экранная точка, куда смотрит физический ствол (для прицела HUD).
 func get_aim_screen_position() -> Vector2:
 	if _camera == null or muzzle == null:
@@ -257,6 +402,7 @@ func _physics_process(delta: float) -> void:
 	_update_pose_and_transform(delta)
 	_update_wall_avoidance(delta)
 	_update_flash(delta)
+	_update_reload(delta)
 	_update_fire(delta)
 	_update_laser_and_light()
 
@@ -375,9 +521,18 @@ func _update_pose_and_transform(delta: float) -> void:
 		deg_to_rad(bob_roll_deg) * sin(phase)
 	) * gain
 
+	# Анимация перезарядки: оружие плавно опускается и заваливается набок.
+	var reload_anim := 0.0
+	if is_reloading:
+		var total := maxf(reload_time, 0.01)
+		var progress := clampf(1.0 - _reload_time_left / total, 0.0, 1.0)
+		reload_anim = sin(progress * PI)
+	var reload_pos := Vector3(0.02, -0.16, 0.04) * reload_anim
+	var reload_rot := Vector3(deg_to_rad(-18.0), deg_to_rad(10.0), deg_to_rad(28.0)) * reload_anim
+
 	# Итоговая поза в пространстве камеры (порядок Эйлера YXZ: ry * rx * rz).
-	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + Vector3(0.0, 0.0, _recoil_back)
-	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + Vector3(_recoil_pitch, _recoil_yaw, 0.0)
+	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
+	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
 
 	position = _base_position
 	rotation = _base_euler
@@ -430,13 +585,32 @@ func _update_flash(delta: float) -> void:
 
 func _update_fire(delta: float) -> void:
 	_fire_cooldown = maxf(_fire_cooldown - delta, 0.0)
+	if is_reloading:
+		return
 	if Input.is_action_pressed("shoot") and _player.input_enabled and _fire_cooldown <= 0.0:
-		fire()
-		_fire_cooldown = 1.0 / maxf(fire_rate, 0.01)
+		var fired := fire()
+		if fired:
+			_fire_cooldown = 1.0 / maxf(fire_rate, 0.01)
+			if current_ammo == 0 and auto_reload_on_empty:
+				start_reload()
+		else:
+			# Пустой магазин: щелчок не чаще ~4 раз/с, пока зажата ЛКМ.
+			_fire_cooldown = 0.25
 
 
 ## Один выстрел. Луч идёт из дула строго по его физическому Forward (-Z).
-func fire() -> void:
+## Возвращает true, если выстрел состоялся (был патрон и не шла перезарядка).
+func fire() -> bool:
+	if is_reloading:
+		return false
+	if current_ammo <= 0:
+		_play_dry_fire()
+		return false
+	current_ammo -= 1
+	if current_ammo <= 0:
+		_chambered = false
+	ammo_changed.emit(current_ammo, reserve_ammo)
+
 	_show_muzzle_flash()
 
 	# Импульс отдаче оружию и камере.
@@ -476,6 +650,7 @@ func fire() -> void:
 				_player.report_target_hit(int(collider.call("get_score_value")))
 
 	_spawn_tracer(origin, tracer_end)
+	return true
 
 
 func _show_muzzle_flash() -> void:
@@ -491,10 +666,10 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 		return
 
 	var tracer_mesh := BoxMesh.new()
-	tracer_mesh.size = Vector3(0.02, 0.02, distance)
+	tracer_mesh.size = Vector3(tracer_thickness, tracer_thickness, distance)
 	var tracer_material := StandardMaterial3D.new()
 	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tracer_material.albedo_color = Color(1.0, 0.82, 0.35, 0.9)
+	tracer_material.albedo_color = Color(1.0, 0.8, 0.36, tracer_start_alpha)
 	tracer_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tracer_mesh.material = tracer_material
 
@@ -512,9 +687,14 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	var up := Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT
 	tracer.global_transform = Transform3D(Basis.looking_at(direction, up), (from + to) * 0.5)
 
+	# Плавное затухание: альфа → 0 и сужение трассера, затем удаление узла.
+	var fade_time := maxf(tracer_fade_duration, 0.05)
 	var tween := tracer.create_tween()
-	tween.tween_property(tracer_material, "albedo_color:a", 0.0, TRACER_DURATION)
-	tween.tween_callback(tracer.queue_free)
+	tween.set_parallel(true)
+	tween.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tween.tween_property(tracer_material, "albedo_color:a", 0.0, fade_time)
+	tween.tween_property(tracer, "scale", Vector3(0.12, 0.12, 1.0), fade_time)
+	tween.chain().tween_callback(tracer.queue_free)
 
 
 ## ЛЦУ и фонарик включаются только в тактическом наклонном прицеливании.

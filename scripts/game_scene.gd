@@ -54,7 +54,6 @@ func _apply_settings() -> void:
 	var chromatic := 0.0015
 	var vignette := 0.7
 	var grain := 0.025
-	var auto_exposure := true
 
 	if _settings != null:
 		sensitivity = float(_settings.get_value("mouse_sensitivity"))
@@ -64,16 +63,17 @@ func _apply_settings() -> void:
 		chromatic = float(_settings.get_value("chromatic_aberration"))
 		vignette = float(_settings.get_value("vignette"))
 		grain = float(_settings.get_value("film_grain"))
-		auto_exposure = bool(_settings.get_value("auto_exposure"))
 
 	if player != null:
 		if player.weapon != null:
 			player.weapon.mouse_sensitivity = sensitivity
 		if player.camera != null:
 			player.camera.base_fov = fov
+			# Автоэкспозиция полностью отключена: только статичная экспозиция.
 			var attributes := player.camera.attributes as CameraAttributesPractical
 			if attributes != null:
-				attributes.auto_exposure_enabled = auto_exposure
+				attributes.auto_exposure_enabled = false
+				attributes.exposure_multiplier = 2.4
 
 	var material := lens_rect.material as ShaderMaterial
 	if material != null:

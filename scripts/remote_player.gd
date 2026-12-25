@@ -92,16 +92,17 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	var distance := from.distance_to(to)
 	if distance < 0.1:
 		return
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.022, 0.022, distance)
+	var fade_time := 0.16
+	var tracer_mesh := BoxMesh.new()
+	tracer_mesh.size = Vector3(0.018, 0.018, distance)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.8, 0.4, 0.85)
+	material.albedo_color = Color(1.0, 0.8, 0.36, 0.85)
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mesh.material = material
+	tracer_mesh.material = material
 
 	var tracer := MeshInstance3D.new()
-	tracer.mesh = mesh
+	tracer.mesh = tracer_mesh
 	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var parent: Node = null
 	if get_tree() != null:
@@ -115,9 +116,13 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	var direction := (to - from).normalized()
 	var up := Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT
 	tracer.global_transform = Transform3D(Basis.looking_at(direction, up), (from + to) * 0.5)
+	# Плавное затухание яркости и сужение трассера, затем удаление.
 	var tween := tracer.create_tween()
-	tween.tween_property(material, "albedo_color:a", 0.0, 0.09)
-	tween.tween_callback(tracer.queue_free)
+	tween.set_parallel(true)
+	tween.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tween.tween_property(material, "albedo_color:a", 0.0, fade_time)
+	tween.tween_property(tracer, "scale", Vector3(0.12, 0.12, 1.0), fade_time)
+	tween.chain().tween_callback(tracer.queue_free)
 
 
 # --- Процедурная низкополигональная модель бойца ---

@@ -18,7 +18,6 @@ const FALLBACK_DEFAULTS := {
 	"chromatic_aberration": 0.0015,
 	"vignette": 0.7,
 	"film_grain": 0.025,
-	"auto_exposure": true,
 	"fullscreen": false,
 }
 
@@ -64,7 +63,6 @@ func _build() -> void:
 	_add_slider("fov", "УГОЛ ОБЗОРА (FOV)", 85.0, 115.0, 1.0,
 		func(v: float) -> String: return "%d°" % int(round(v)))
 	_add_check("ps1_filter", "РЕТРО-ФИЛЬТР PS1 (ПИКСЕЛИ + ДИЗЕРИНГ)")
-	_add_check("auto_exposure", "АВТОЭКСПОЗИЦИЯ (EYE ADAPTATION)")
 	_add_slider("lens_distortion", "ДИСТОРСИЯ ОБЪЕКТИВА", 0.0, 0.6, 0.01,
 		func(v: float) -> String: return "%.2f" % v)
 	_add_slider("chromatic_aberration", "ХРОМАТИЧЕСКАЯ АБЕРРАЦИЯ", 0.0, 0.012, 0.0005,

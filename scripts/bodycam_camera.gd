@@ -1,4 +1,4 @@
-class_name BodycamCamera
+﻿class_name BodycamCamera
 extends Camera3D
 
 ## Камера «нательной камеры» (Bodycam).
@@ -22,7 +22,7 @@ extends Camera3D
 
 @export_group("FOV (линза)")
 @export var base_fov: float = 105.0
-@export var sprint_fov_bonus: float = 4.0
+@export var sprint_fov_bonus: float = 3.0
 @export var ads_fov_classic: float = 82.0
 @export var ads_fov_canted: float = 92.0
 @export var fov_smoothing: float = 10.0

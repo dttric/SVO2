@@ -15,7 +15,9 @@
 | --- | --- |
 | Движение | `W` `A` `S` `D` |
 | Прыжок | `Space` |
-| Бег (вперёд) | `Shift` |
+| Бег (только вперёд) | `Shift` |
+| Присед (удержание; есть флаг toggle) | `Ctrl` |
+| Перезарядка | `R` |
 | Стрельба | ЛКМ (удерживать) |
 | Прицеливание (ADS) | ПКМ (удерживать) |
 | Переключить режим прицела | `V` |
@@ -116,7 +118,6 @@ godot --path . --eosg-transport=enet
 | Чувствительность мыши | 0.0008…0.0050 | 0.0022 |
 | Угол обзора (FOV) | 85…115° | 105° |
 | Ретро-фильтр PS1 | вкл/выкл | вкл |
-| Автоэкспозиция | вкл/выкл | вкл |
 | Дисторсия объектива | 0…0.6 | 0.28 |
 | Хроматическая аберрация | 0…0.012 | 0.0015 |
 | Виньетка | 0…1 | 0.70 |
@@ -129,16 +130,26 @@ godot --path . --eosg-transport=enet
 
 - Стены — грязный бетон с потёками (`shaders/wall_grime.gdshader`), пол — тёмные бетонные плиты (`shaders/floor_grid.gdshader`), тусклые тёплые/холодные лампы, туман, без неона и bloom.
 - **Ретро-фильтр PS1** (`shaders/bodycam_lens.gdshader`): пикселизация до виртуального `virtual_height = 360` (выходной кадр и UI остаются современными), дизеринг Байера 4×4, квантование до `48` уровней на канал, дисторсия `0.28`, хроматическая аберрация `0.0015`, виньетка `0.70` (0.30…0.95), зерно `0.025`. Отключается в настройках.
-- **Eye Adaptation:** `CameraAttributesPractical` на камере (`auto_exposure_enabled = true`, scale `0.4`, speed `0.9`, чувствительность 40…800).
+- **Автоэкспозиция отключена:** `CameraAttributesPractical` на камере (`scenes/player.tscn`): `auto_exposure_enabled = false`, `exposure_sensitivity = 100.0`, `exposure_multiplier = 2.4`; в `WorldEnvironment` — `tonemap_exposure = 1.3` (ACES). В редакторе: `Bodycam → Camera Attributes → Auto Exposure → Enabled = false`, яркость статично регулируется `Exposure → Multiplier` (для этой тёмной сцены 1.0…2.5; в `CameraAttributesPhysical` — `Exposure → Aperture/Shutter/ISO` или `Exposure Multiplier`). `scripts/game_scene.gd` принудительно выключает автоэкспозицию.
 - HUD (`CanvasLayer 2`) не искажается линзой (`CanvasLayer 1`), пауза — `CanvasLayer 10`.
 
 ## Механики Bodycam
 
 - **Free-Aim / Deadzone** (`scripts/player.gd`): мышь двигает прицел оружия, камера стоит, пока оружие в мёртвой зоне (hip `8°×5°`, classic ADS `0.8°×0.5°`, canted ADS `2.6°×1.8°`), и плавно догоняет его на границе.
-- **Bodycam-камера** (`scripts/bodycam_camera.gd`): объектив на груди/правом плече `(0.16, 1.38, -0.02)`, покачивание шагов, наклон стрейфа, процедурная тряска (шаги, спринт, приземление, выстрел), пружинный кик отдачи, FOV 105°/109°/82°/92°.
+- **Bodycam-камера** (`scripts/bodycam_camera.gd`): объектив на груди/правом плече `(0.16, 1.38, -0.02)` (в приседе опускается на 0.52 м), процедурный headbob по синусоиде, наклон стрейфа, тряска (шаги, спринт, приземление, выстрел), пружинный кик отдачи, FOV 105° (база), +3° на спринте, 82° / 92° в ADS.
 - **Оружие** (`scripts/weapon_controller.gd`): пружинный sway с overshoot (stiffness 140, damping ratio 0.42), дыхание, покачивание, отдача, позы hip/ADS, ЛЦУ и фонарик в наклонном прицеле. Выстрел — строго из `Muzzle` по его физическому `-Z`.
 - **Увод от стен:** sphere trace радиусом 0.07 м от плеча к дулу; оттягивание до 0.24 м, подъём до 0.10 м, наклон ствола до 68°.
 - **Прицел HUD** (`scripts/crosshair.gd`) проецирует точку в 30 м вперёд по стволу; в ADS гаснет, остаётся коллиматор или ЛЦУ.
+- **Коллиматор без засвета:** материал красной точки/ЛЦУ (`StandardMaterial3D_red_emissive` в `scenes/player.tscn`) — `shading_mode = Unshaded`, `albedo_color = (1, 0.06, 0.03)`, `roughness = 1.0`, emission выключен, у меша `cast_shadow = Off`. Для стекла коллиматора: неметалл (`metallic = 0`), высокая `roughness` (0.6–0.9) и низкий `metallic_specular` (0–0.2), без Glow/Bloom сверх порога.
+
+## Движение, присед, патроны и трассеры
+
+- **Плавный старт/торможение:** `ground_acceleration = 18 м/с²`, `ground_friction = 24 м/с²` (через `move_toward`); спринт (`sprint_speed = 8`) разрешён только вперёд (`sprint_min_forward_dot = 0.8`), не спиной/боком, не в приседе и не в ADS. В воздухе `air_acceleration = 3 м/с²`.
+- **Анти-бхоп:** горизонтальная скорость всегда ограничена лимитом (в воздухе — `sprint_speed`, с учётом приседа), при приземлении скорость режется до текущего наземного лимита (ходьба/бег/присед), после приземления — кулдаун прыжка `0.25 с`; инерция разгона не сохраняется.
+- **Реалистичный прыжок:** `jump_velocity = 5.1`, гравитация на подъёме `×1.4` (13.72 м/с²), при падении `×2.0` (19.6 м/с²), `max_fall_speed = 32`. Высота прыжка ≈ 0.95–0.99 м, время в воздухе ≈ 0.7 с.
+- **Присед (Ctrl):** по удержанию; флаг `crouch_toggle_mode = true` включает переключение. Капсула плавно меняется с 1.8 до 1.0 м (`crouch_transition_time = 0.18 с`), центр остаётся на полу, камера опускается на 0.52 м. Скорость — 50% ходьбы (`crouch_speed_multiplier = 0.5`), спринт и прыжок заблокированы. Встать под низким потолком нельзя: `_can_stand_up()` проверяет капсулу в полный рост через `intersect_shape`; после выхода из-под препятствия игрок встаёт сам.
+- **Патроны и перезарядка** (`scripts/weapon_controller.gd`): `magazine_size = 30`, `reserve_ammo_start = 120`, `reload_time = 2.0 с`, `chamber_round_enabled = true` (+1 патрон в патроннике при тактической перезарядке). Старт: 31 / 120. Тактическая перезарядка (магазин непуст) добирает только недостающее до 31; пустая — до 30; при нехватке запаса берётся сколько есть. Во время перезарядки стрельба заблокирована, оружие процедурно опускается/заваливается (`sin`-анимация по прогрессу). При пустом магазине — звук пустого щелчка (процедурно сгенерированный `AudioStreamWAV`) и сигнал `dry_fired`. Сигналы: `ammo_changed(current, reserve)`, `reload_started(duration)`, `reload_finished()`, `dry_fired()`. HUD (`AmmoLabel` справа внизу) показывает `31 / 120`, «ПЕРЕЗАРЯДКА …» и краснеет при пустом магазине. Опции: `auto_reload_on_empty`, `chamber_round_enabled`.
+- **Трассеры:** `tracer_fade_duration = 0.16 с`, `tracer_thickness = 0.018`, `tracer_start_alpha = 0.85`; unshaded-материал плавно теряет альфу до 0 и сужается по толщине (scale → 0.12), после чего узел удаляется через `queue_free`; у удалённых игроков (`remote_player.gd`) трассеры затухают так же.
 
 ## Схема нод игрока (`scenes/player.tscn`)
 
@@ -146,7 +157,7 @@ godot --path . --eosg-transport=enet
 Player (CharacterBody3D, scripts/player.gd)
 ├── CollisionShape3D (капсула 0.35 × 1.8)
 └── Bodycam (Camera3D, scripts/bodycam_camera.gd)
-    │   fov 105, near 0.03, CameraAttributesPractical (автоэкспозиция)
+    │   fov 105, near 0.03, CameraAttributesPractical (статичная экспозиция, автоэкспозиция off)
     └── WeaponRig (Node3D, scripts/weapon_controller.gd)
         ├── Receiver, Handguard, Barrel, Stock, Grip, Magazine, прицел, RedDot, руки
         ├── Muzzle (Marker3D) → MuzzleFlash → FlashMesh, FlashLight

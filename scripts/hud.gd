@@ -1,17 +1,22 @@
 extends CanvasLayer
 
-## HUD: счёт за попадания, режим прицеливания, хит-маркер и подсказки.
-## Слушает сигналы игрока: target_hit(points) и aim_mode_changed(mode).
+## HUD: счёт за попадания, режим прицеливания, патроны, хит-маркер и подсказки.
+## Слушает сигналы игрока (target_hit, aim_mode_changed) и оружия
+## (ammo_changed, reload_started, reload_finished).
 
 @export var player_path: NodePath = ^"../Player"
 
 @onready var _score_label: Label = $ScoreLabel
 @onready var _mode_label: Label = $ModeLabel
+@onready var _ammo_label: Label = get_node_or_null("AmmoLabel")
 @onready var _net_label: Label = get_node_or_null("NetLabel")
 @onready var _crosshair: Control = $Crosshair
 
 var _score: int = 0
 var _online: Node
+var _ammo_current: int = 0
+var _ammo_reserve: int = 0
+var _weapon_reloading: bool = false
 
 
 func _ready() -> void:
@@ -23,6 +28,17 @@ func _ready() -> void:
 			player.aim_mode_changed.connect(_on_aim_mode_changed)
 		if player.has_method("get_aim_mode"):
 			_on_aim_mode_changed(player.get_aim_mode())
+		# Патроны и перезарядка.
+		var weapon = player.get("weapon")
+		if weapon != null:
+			if weapon.has_signal("ammo_changed"):
+				weapon.ammo_changed.connect(_on_ammo_changed)
+			if weapon.has_signal("reload_started"):
+				weapon.reload_started.connect(_on_reload_started)
+			if weapon.has_signal("reload_finished"):
+				weapon.reload_finished.connect(_on_reload_finished)
+			_weapon_reloading = bool(weapon.get("is_reloading"))
+			_on_ammo_changed(int(weapon.get("current_ammo")), int(weapon.get("reserve_ammo")))
 	_score_label.text = _format_score()
 
 	_online = get_node_or_null("/root/Online")
@@ -38,6 +54,40 @@ func _ready() -> void:
 
 func _on_network_event(_arg = null) -> void:
 	_refresh_network()
+
+
+# --- Патроны и перезарядка ---
+
+func _on_ammo_changed(current: int, reserve: int) -> void:
+	_ammo_current = current
+	_ammo_reserve = reserve
+	_refresh_ammo()
+
+
+func _on_reload_started(_duration: float) -> void:
+	_weapon_reloading = true
+	_refresh_ammo()
+
+
+func _on_reload_finished() -> void:
+	_weapon_reloading = false
+	_refresh_ammo()
+
+
+func _refresh_ammo() -> void:
+	if _ammo_label == null:
+		return
+	if _weapon_reloading:
+		_ammo_label.text = "ПЕРЕЗАРЯДКА  %d / %d" % [_ammo_current, _ammo_reserve]
+		_ammo_label.modulate = Color(0.86, 0.68, 0.4)
+		return
+	_ammo_label.text = "%d / %d" % [_ammo_current, _ammo_reserve]
+	if _ammo_current <= 0:
+		_ammo_label.modulate = Color(1.0, 0.34, 0.24)
+	elif _ammo_current <= 5:
+		_ammo_label.modulate = Color(0.95, 0.72, 0.42)
+	else:
+		_ammo_label.modulate = Color(0.88, 0.86, 0.8)
 
 
 func _refresh_network() -> void:
