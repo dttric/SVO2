@@ -42,10 +42,10 @@ func _on_aim_mode_changed(mode: int) -> void:
 		return
 	if mode == 1:
 		_mode_label.text = "ПРИЦЕЛ · НАКЛОН + ЛЦУ"
-		_mode_label.modulate = Color(0.55, 0.9, 1.0)
+		_mode_label.modulate = Color(0.82, 0.7, 0.46)
 	else:
 		_mode_label.text = "ПРИЦЕЛ · КОЛЛИМАТОР"
-		_mode_label.modulate = Color(1.0, 1.0, 1.0)
+		_mode_label.modulate = Color(0.85, 0.83, 0.78)
 
 
 func _format_score() -> String:

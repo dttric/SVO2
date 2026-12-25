@@ -4,10 +4,10 @@ render_mode cull_disabled;
 // Мишень: концентрические кольца рисуются в шейдере, без текстур.
 // Параметр flash подсвечивает мишень в момент попадания.
 
-uniform vec4 color_paper : source_color = vec4(0.93, 0.9, 0.82, 1.0);
-uniform vec4 color_accent : source_color = vec4(0.88, 0.2, 0.12, 1.0);
-uniform vec4 color_center : source_color = vec4(1.0, 0.72, 0.18, 1.0);
-uniform float emission_energy : hint_range(0.0, 4.0) = 0.22;
+uniform vec4 color_paper : source_color = vec4(0.68, 0.64, 0.55, 1.0);
+uniform vec4 color_accent : source_color = vec4(0.55, 0.12, 0.08, 1.0);
+uniform vec4 color_center : source_color = vec4(0.72, 0.58, 0.22, 1.0);
+uniform float emission_energy : hint_range(0.0, 4.0) = 0.04;
 uniform float flash : hint_range(0.0, 1.0) = 0.0;
 
 void fragment() {

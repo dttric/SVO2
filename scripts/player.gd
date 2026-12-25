@@ -61,17 +61,20 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Esc и захват курсора в игре принадлежат меню паузы (PauseMenu).
 	if event is InputEventMouseMotion and input_enabled:
 		var motion := event as InputEventMouseMotion
 		_mouse_motion += motion.relative
 		weapon.add_mouse_motion(motion.relative)
-	elif event.is_action_pressed("ui_cancel"):
-		input_enabled = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseButton and event.is_pressed() and not input_enabled:
-		input_enabled = true
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		get_viewport().set_input_as_handled()
+
+
+## Включает/выключает управление игроком (меню паузы / возврат в игру).
+func set_input_enabled(enabled: bool) -> void:
+	input_enabled = enabled
+	if not enabled:
+		_mouse_motion = Vector2.ZERO
+		if weapon != null:
+			weapon.clear_motion_buffer()
 
 
 func _physics_process(delta: float) -> void:

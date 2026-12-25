@@ -1,0 +1,61 @@
+﻿extends Node3D
+
+## Связывает настройки из главного меню / меню паузы (autoload Settings)
+## с игровой сценой: чувствительность, FOV, PS1-фильтр, параметры линзы,
+## автоэкспозиция. Применяется при старте и на каждое изменение настроек.
+
+@onready var player: FPSPlayer = $Player
+@onready var lens_rect: ColorRect = $Lens/BodycamLens
+
+var _settings: Node
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_settings = get_node_or_null("/root/Settings")
+	if _settings != null and _settings.has_signal("changed"):
+		_settings.changed.connect(_on_setting_changed)
+	_apply_settings()
+
+
+func _on_setting_changed(_key: String, _value) -> void:
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	# Значения по умолчанию совпадают с настройками шейдера и оружия.
+	var sensitivity := 0.0022
+	var fov := 105.0
+	var ps1_filter := true
+	var distortion := 0.28
+	var chromatic := 0.0015
+	var vignette := 0.7
+	var grain := 0.025
+	var auto_exposure := true
+
+	if _settings != null:
+		sensitivity = float(_settings.get_value("mouse_sensitivity"))
+		fov = float(_settings.get_value("fov"))
+		ps1_filter = bool(_settings.get_value("ps1_filter"))
+		distortion = float(_settings.get_value("lens_distortion"))
+		chromatic = float(_settings.get_value("chromatic_aberration"))
+		vignette = float(_settings.get_value("vignette"))
+		grain = float(_settings.get_value("film_grain"))
+		auto_exposure = bool(_settings.get_value("auto_exposure"))
+
+	if player != null:
+		if player.weapon != null:
+			player.weapon.mouse_sensitivity = sensitivity
+		if player.camera != null:
+			player.camera.base_fov = fov
+			var attributes := player.camera.attributes as CameraAttributesPractical
+			if attributes != null:
+				attributes.auto_exposure_enabled = auto_exposure
+
+	var material := lens_rect.material as ShaderMaterial
+	if material != null:
+		material.set_shader_parameter("ps1_enabled", 1.0 if ps1_filter else 0.0)
+		material.set_shader_parameter("distortion", distortion)
+		material.set_shader_parameter("chromatic_aberration", chromatic)
+		material.set_shader_parameter("vignette_strength", vignette)
+		material.set_shader_parameter("grain_amount", grain)

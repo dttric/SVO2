@@ -1,40 +1,61 @@
 shader_type spatial;
 
-// Тёмное покрытие пола с неоновой сеткой, привязанной к мировым координатам.
+// Грязный бетонный пол с плитами 2×2 м в духе PS1.
+// Текстура процедурная и квантуется под низкое разрешение («тексели»),
+// без неона и свечения — только тёмный бетон, швы и потёки.
 
-uniform vec3 base_color : source_color = vec3(0.055, 0.065, 0.09);
-uniform vec3 minor_line_color : source_color = vec3(0.1, 0.3, 0.42);
-uniform vec3 major_line_color : source_color = vec3(0.15, 0.75, 1.0);
-uniform float cell_size = 2.0;
-uniform float major_every = 4.0;
-uniform float minor_width = 0.02;
-uniform float major_width = 0.006;
-uniform float emission_strength = 0.8;
+uniform vec3 base_color : source_color = vec3(0.19, 0.19, 0.18);
+uniform vec3 dark_color : source_color = vec3(0.085, 0.085, 0.08);
+uniform vec3 stain_color : source_color = vec3(0.1, 0.085, 0.06);
+uniform float tile_size = 2.0;
+uniform float seam_width = 0.012;
+uniform float texel_density = 12.0;
 
 varying vec3 world_position;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
-float grid_factor(vec2 coord, float width) {
-	vec2 grid = abs(fract(coord - 0.5) - 0.5);
-	vec2 aa = fwidth(coord);
-	float dist = min(grid.x, grid.y);
-	float w = max(width, max(aa.x, aa.y));
-	return 1.0 - smoothstep(0.0, w, dist);
-}
-
 void fragment() {
-	vec2 p = world_position.xz / cell_size;
-	float minor = grid_factor(p, minor_width);
-	float major = grid_factor(p / major_every, major_width);
+	vec2 p = world_position.xz;
+	// Квантование координат под грубую «текстуру» PS1.
+	vec2 q = (floor(p * texel_density) + 0.5) / texel_density;
 
-	float line = clamp(max(minor * 0.45, major), 0.0, 1.0);
-	vec3 line_color = mix(minor_line_color, major_line_color, major);
+	float n1 = value_noise(q * 0.8);
+	float n2 = value_noise(q * 2.7 + 13.0);
+	float n3 = value_noise(q * 7.0 + 3.0);
+	float grain = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+	vec3 col = mix(dark_color, base_color, smoothstep(0.2, 0.85, grain));
 
-	ALBEDO = mix(base_color, line_color, line);
-	EMISSION = line_color * line * emission_strength;
-	ROUGHNESS = 0.78 - 0.25 * line;
-	METALLIC = 0.1;
+	// Маслянистые пятна и грязь.
+	float stain = smoothstep(0.6, 0.85, value_noise(q * 0.33 + vec2(5.0, 9.0)));
+	col = mix(col, stain_color, stain * 0.55);
+
+	// Швы плит.
+	vec2 tile = fract(p / tile_size);
+	vec2 edge = min(tile, 1.0 - tile);
+	float seam = 1.0 - smoothstep(0.0, seam_width, min(edge.x, edge.y));
+	col = mix(col, dark_color * 0.45, seam);
+
+	ALBEDO = col;
+	ROUGHNESS = 0.94 - 0.08 * grain;
+	METALLIC = 0.0;
 }

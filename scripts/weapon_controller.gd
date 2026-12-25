@@ -182,6 +182,11 @@ func add_mouse_motion(relative: Vector2) -> void:
 	_mouse_motion_buffer += relative
 
 
+## Сбрасывает накопленное движение мыши (при открытии меню паузы).
+func clear_motion_buffer() -> void:
+	_mouse_motion_buffer = Vector2.ZERO
+
+
 ## Текущие пределы мёртвой зоны в радианах: (yaw, pitch).
 func get_deadzone_radians() -> Vector2:
 	var dz_hip := Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
