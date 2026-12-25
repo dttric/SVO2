@@ -56,6 +56,8 @@ encryption_key=""
 
 Источники ключей (по возрастанию приоритета): **Project Settings → Eosg → Credentials** → `res://eos.cfg` → `user://eos.cfg` → переменные окружения `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`, `EOS_CLIENT_SECRET`, `EOS_PRODUCT_NAME`, `EOS_PRODUCT_VERSION`, `EOS_ENCRYPTION_KEY`.
 
+> Важно: `eos.cfg` читается через Godot `ConfigFile`, поэтому комментарии в нём должны начинаться с `;` (не с `#`), а ключи — лежать в секции `[eos]`.
+
 При первом открытии сетевой панели (или первом host/join) `Online` вызывает `HPlatform.setup_eos_async()` и `HAuth.login_anonymous_async(display_name)`. Epic-аккаунт не нужен: анонимного входа с device ID достаточно для лобби и P2P. Если ключей нет, панель показывает понятную ошибку и подсказку, игра не падает.
 
 **Две копии на одном ПК:** анонимный вход даёт один и тот же Product User ID на устройстве. Запустите Epic Dev Auth Tool (порт `localhost:4545`) и вторую копию так:

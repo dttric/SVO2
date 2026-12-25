@@ -167,7 +167,10 @@ func ensure_ready_async() -> bool:
 		if str(creds.get(key, "")).strip_edges() == "":
 			missing.append(key)
 	if not missing.is_empty():
-		_set_status("no_credentials", "EOS НЕ НАСТРОЕН: ЗАПОЛНИТЕ eos.cfg (%s)" % ", ".join(missing))
+		var message := "EOS НЕ НАСТРОЕН: ЗАПОЛНИТЕ eos.cfg (%s)" % ", ".join(missing)
+		if FileAccess.file_exists("res://eos.cfg") or FileAccess.file_exists("user://eos.cfg"):
+			message += " · eos.cfg найден: проверьте, что комментарии начинаются с ';', а ключи лежат в секции [eos]"
+		_set_status("no_credentials", message)
 		return false
 
 	_eos_busy = true
