@@ -12,7 +12,9 @@ var _online: Node
 
 
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Не ставим всей сцене PROCESS_MODE_ALWAYS: иначе пауза не останавливает
+	# игрока, камеру, оружие и мишени. Сигнальные колбэки работают и на паузе,
+	# а меню паузы и Online имеют собственный PROCESS_MODE_ALWAYS.
 	_settings = get_node_or_null("/root/Settings")
 	if _settings != null and _settings.has_signal("changed"):
 		_settings.changed.connect(_on_setting_changed)

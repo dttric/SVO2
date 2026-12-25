@@ -354,6 +354,9 @@ func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3) -> voi
 func _physics_process(delta: float) -> void:
 	if not is_in_game():
 		return
+	# На паузе не шлём обновления и не нагружаем сеть; RPC-обработчики при этом работают.
+	if get_tree() != null and get_tree().paused:
+		return
 	var scene := _active_scene()
 	if scene == null:
 		return
