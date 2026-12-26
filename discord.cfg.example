@@ -1,0 +1,8 @@
+; Discord Rich Presence (чистый GDScript, локальный IPC Discord).
+; Скопируйте в discord.cfg (он в .gitignore) и укажите Application ID из
+; Discord Developer Portal → Applications → ваш Application → General Information.
+; Также можно задать переменной окружения DISCORD_APP_ID.
+
+[discord]
+
+app_id=""

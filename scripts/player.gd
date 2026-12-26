@@ -13,6 +13,11 @@ extends CharacterBody3D
 ##
 ## Камера — BodycamCamera (грудь/правое плечо), оружие — WeaponController
 ## (дочерний узел камеры, см. scripts/weapon_controller.gd).
+## Во время дезматча у игрока есть здоровье с дебаффами (CombatHealth)
+## и хитбоксы по частям тела (Area3D на слое 3).
+
+const COMBAT_HEALTH_SCRIPT := preload("res://scripts/combat_health.gd")
+const HITBOX_LAYER: int = 4  # слой 3 (битовая маска 4) — хитбоксы игроков
 
 ## Сигнал для HUD: игрок попал по мишени, начислено points очков.
 signal target_hit(points: int)
@@ -89,6 +94,12 @@ var _stand_radius: float = 0.35
 var _stand_camera_offset: Vector3 = Vector3.ZERO
 var _crouch_requested: bool = false
 
+var health: Node
+var _hitboxes_root: Node3D
+var _hitbox_areas: Array[Area3D] = []
+var _hitbox_rids: Array[RID] = []
+var _combat_enabled: bool = false
+
 
 func _ready() -> void:
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
@@ -100,6 +111,10 @@ func _ready() -> void:
 	_stand_height = _capsule.height
 	_stand_radius = _capsule.radius
 	_stand_camera_offset = camera.rest_offset
+	_build_hitboxes()
+	health = COMBAT_HEALTH_SCRIPT.new()
+	health.name = "Health"
+	add_child(health)
 	_apply_crouch_geometry(0.0)
 
 	weapon.aim_mode_changed.connect(_on_weapon_aim_mode_changed)
@@ -219,6 +234,79 @@ func _apply_crouch_geometry(blend: float) -> void:
 	_collision.position.y = _capsule.height * 0.5
 	# Опускаем Bodycam-камеру вместе с корпусом.
 	camera.rest_offset = _stand_camera_offset - Vector3(0.0, crouch_camera_drop * blend, 0.0)
+	# Хитбоксы частей тела сжимаются по вертикали вместе с приседом.
+	if _hitboxes_root != null:
+		_hitboxes_root.scale = Vector3(1.0, lerpf(1.0, crouch_height / maxf(_stand_height, 0.1), blend), 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Хитбоксы и здоровье (дезматч)
+# ---------------------------------------------------------------------------
+
+func _build_hitboxes() -> void:
+	_hitboxes_root = Node3D.new()
+	_hitboxes_root.name = "Hitboxes"
+	add_child(_hitboxes_root)
+	var specs: Array[Dictionary] = [
+		{"name": "Head", "part": "head", "size": Vector3(0.28, 0.30, 0.28), "pos": Vector3(0.0, 1.63, 0.0)},
+		{"name": "Torso", "part": "torso", "size": Vector3(0.46, 0.62, 0.28), "pos": Vector3(0.0, 1.13, 0.0)},
+		{"name": "ArmL", "part": "arms", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(-0.31, 1.12, 0.0)},
+		{"name": "ArmR", "part": "arms", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(0.31, 1.12, 0.0)},
+		{"name": "LegL", "part": "legs", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(-0.11, 0.40, 0.0)},
+		{"name": "LegR", "part": "legs", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(0.11, 0.40, 0.0)},
+	]
+	for spec in specs:
+		var area := Area3D.new()
+		area.name = str(spec["name"])
+		area.collision_layer = 0
+		area.collision_mask = 0
+		area.monitoring = false
+		area.monitorable = true
+		area.set_meta("body_part", str(spec["part"]))
+		area.set_meta("owner_peer_id", 0)
+		var shape_node := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = spec["size"]
+		shape_node.shape = box
+		shape_node.position = spec["pos"]
+		area.add_child(shape_node)
+		_hitboxes_root.add_child(area)
+		_hitbox_areas.append(area)
+		_hitbox_rids.append(area.get_rid())
+
+
+## Включает/выключает хитбоксы (только для дезматча) и задаёт владельца-пира.
+func set_combat_enabled(enabled: bool, owner_peer_id: int = 0) -> void:
+	_combat_enabled = enabled
+	for area in _hitbox_areas:
+		area.collision_layer = HITBOX_LAYER if enabled else 0
+		area.set_meta("owner_peer_id", owner_peer_id)
+
+
+func get_hitbox_rids() -> Array[RID]:
+	return _hitbox_rids
+
+
+func apply_server_damage(part: String, final_damage: float, new_hp: float) -> void:
+	if health != null:
+		health.apply_damage(part, final_damage, new_hp)
+
+
+func reset_health() -> void:
+	if health != null:
+		health.reset()
+
+
+func get_move_speed_multiplier() -> float:
+	if health != null:
+		return float(health.get_move_speed_multiplier())
+	return 1.0
+
+
+func get_reload_speed_multiplier() -> float:
+	if health != null:
+		return float(health.get_reload_speed_multiplier())
+	return 1.0
 
 
 ## Проверка потолка: можно ли выпрямиться в полный рост на текущем месте.
@@ -307,6 +395,7 @@ func _handle_movement(delta: float) -> void:
 	# Единый лимит горизонтальной скорости (анти-бхоп и присед).
 	var speed_limit := sprint_speed if is_sprinting else walk_speed
 	speed_limit *= lerpf(1.0, crouch_speed_multiplier, crouch_blend)
+	speed_limit *= get_move_speed_multiplier()
 	_current_max_speed = speed_limit
 
 	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)

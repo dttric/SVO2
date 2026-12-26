@@ -1,8 +1,9 @@
 extends PanelContainer
 
 ## Панель «Сетевая игра» главного меню:
-## создание EOS-лобби, быстрый поиск, подключение по ID лобби/адресу,
-## список игроков и запуск матча хостом. Вся сетевая логика — в autoload Online.
+## выбор режима (стрельбище / дезматч), создание лобби, быстрый поиск,
+## подключение по ID лобби/адресу, список игроков и запуск матча хостом.
+## EOS упоминается только в строке статуса сети. Вся сетевая логика — в autoload Online.
 
 signal closed
 
@@ -17,6 +18,8 @@ var _help_label: Label
 var _name_edit: LineEdit
 var _actions_box: VBoxContainer
 var _lobby_box: VBoxContainer
+var _mode_range_btn: Button
+var _mode_dm_btn: Button
 var _host_btn: Button
 var _quick_btn: Button
 var _join_btn: Button
@@ -44,6 +47,8 @@ func _ready() -> void:
 			_online.lobby_changed.connect(_on_online_event)
 		if _online.has_signal("players_changed"):
 			_online.players_changed.connect(_on_online_event)
+		if _online.has_signal("lobby_mode_changed"):
+			_online.lobby_mode_changed.connect(_on_online_event)
 		if _online.has_signal("session_ended"):
 			_online.session_ended.connect(_on_session_ended)
 	_refresh()
@@ -55,7 +60,7 @@ func _build() -> void:
 	add_child(box)
 
 	var title := Label.new()
-	title.text = "СЕТЕВАЯ ИГРА // EOS"
+	title.text = "СЕТЕВАЯ ИГРА"
 	UIStyle.style_title(title, 28, UIStyle.COLOR_ACCENT)
 	box.add_child(title)
 
@@ -96,6 +101,32 @@ func _build() -> void:
 	_style_line_edit(_name_edit)
 	name_row.add_child(_name_edit)
 
+	# Выбор режима матча (хост; клиенты видят выбор хоста).
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 10)
+	box.add_child(mode_row)
+	var mode_label := Label.new()
+	mode_label.text = "РЕЖИМ МАТЧА"
+	mode_label.custom_minimum_size = Vector2(170, 0)
+	UIStyle.style_label(mode_label, 15, UIStyle.COLOR_TEXT)
+	mode_row.add_child(mode_label)
+	_mode_range_btn = Button.new()
+	_mode_range_btn.text = "СТРЕЛЬБИЩЕ"
+	_mode_range_btn.toggle_mode = true
+	_mode_range_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_range_btn.custom_minimum_size = Vector2(0, 42)
+	UIStyle.style_button(_mode_range_btn, 17, HORIZONTAL_ALIGNMENT_CENTER)
+	_mode_range_btn.pressed.connect(_on_mode_range_pressed)
+	mode_row.add_child(_mode_range_btn)
+	_mode_dm_btn = Button.new()
+	_mode_dm_btn.text = "ДЕЗМАТЧ"
+	_mode_dm_btn.toggle_mode = true
+	_mode_dm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_dm_btn.custom_minimum_size = Vector2(0, 42)
+	UIStyle.style_button(_mode_dm_btn, 17, HORIZONTAL_ALIGNMENT_CENTER)
+	_mode_dm_btn.pressed.connect(_on_mode_dm_pressed)
+	mode_row.add_child(_mode_dm_btn)
+
 	# Действия в лобби (не в сети).
 	_actions_box = VBoxContainer.new()
 	_actions_box.add_theme_constant_override("separation", 8)
@@ -110,7 +141,7 @@ func _build() -> void:
 	join_row.add_theme_constant_override("separation", 10)
 	_actions_box.add_child(join_row)
 	_join_edit = LineEdit.new()
-	_join_edit.placeholder_text = "ID лобби EOS или адрес 127.0.0.1 (ENet)"
+	_join_edit.placeholder_text = "ID лобби или адрес 127.0.0.1 (ENet)"
 	_join_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_line_edit(_join_edit)
 	join_row.add_child(_join_edit)
@@ -232,7 +263,7 @@ func _refresh() -> void:
 				button.disabled = true
 		return
 
-	_transport_label.text = "ТРАНСПОРТ: " + ("EOS P2P + EOS ЛОББИ" if online.is_eos_transport() else "ENET · РЕЖИМ РАЗРАБОТКИ")
+	_transport_label.text = "СТАТУС СЕТИ: " + ("EOS P2P + EOS ЛОББИ" if online.is_eos_transport() else "ENET · РЕЖИМ РАЗРАБОТКИ")
 	_status_label.text = str(online.status_text)
 	var code := str(online.status_code)
 	_help_label.visible = code == "no_credentials" or code == "error"
@@ -250,6 +281,14 @@ func _refresh() -> void:
 	_join_btn.disabled = not can_act
 	_join_edit.editable = not _busy
 	_back_btn.disabled = _busy
+
+	# Режим матча: выбирает хост (или игрок до создания лобби).
+	var current_selected_mode: int = int(online.get_game_mode())
+	var can_choose_mode: bool = (not online_active) or bool(online.is_hosting)
+	_mode_range_btn.disabled = _busy or not can_choose_mode
+	_mode_dm_btn.disabled = _busy or not can_choose_mode
+	_mode_range_btn.set_pressed_no_signal(current_selected_mode == 0)
+	_mode_dm_btn.set_pressed_no_signal(current_selected_mode == 1)
 
 	if online_active:
 		var is_host: bool = bool(online.is_hosting)
@@ -325,6 +364,18 @@ func _on_join_pressed() -> void:
 
 func _on_leave_pressed() -> void:
 	_run_action(_do_leave)
+
+
+func _on_mode_range_pressed() -> void:
+	if _online != null and (not _online.is_online() or _online.is_hosting):
+		_online.set_lobby_mode(0)
+	_refresh()
+
+
+func _on_mode_dm_pressed() -> void:
+	if _online != null and (not _online.is_online() or _online.is_hosting):
+		_online.set_lobby_mode(1)
+	_refresh()
 
 
 func _on_start_pressed() -> void:

@@ -113,6 +113,8 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 @export var chamber_round_enabled: bool = true
 ## Автоматически начинать перезарядку после опустошения магазина.
 @export var auto_reload_on_empty: bool = false
+## Бесконечный запас патронов (режим тира): reserve_ammo = -1, HUD показывает «∞».
+@export var infinite_reserve_ammo: bool = false
 
 @export_group("Трассеры")
 ## Время плавного затухания трассера, сек (0.1–0.25).
@@ -134,10 +136,13 @@ var wall_retract: float = 0.0
 var last_shot_origin: Vector3 = Vector3.ZERO
 var last_shot_direction: Vector3 = Vector3.ZERO
 
-# --- Патроны ---
+# --- Патроны и оружие ---
 var current_ammo: int = 0
 var reserve_ammo: int = 0
 var is_reloading: bool = false
+var current_weapon_id: String = "rifle"
+var current_weapon_name: String = "Винтовка АК"
+var head_multiplier: float = 2.5
 
 const MUZZLE_FLASH_DURATION: float = 0.05
 
@@ -177,6 +182,7 @@ var _muzzle_flash_time_left: float = 0.0
 
 var _chambered: bool = false
 var _reload_time_left: float = 0.0
+var _reload_total_time: float = 1.0
 var _reload_needed: int = 0
 var _reload_target_capacity: int = 0
 var _reload_chamber_after: bool = false
@@ -272,11 +278,86 @@ func set_aim_mode(mode: int) -> void:
 # ---------------------------------------------------------------------------
 
 func _init_ammo() -> void:
-	reserve_ammo = maxi(reserve_ammo_start, 0)
+	reserve_ammo = -1 if infinite_reserve_ammo else maxi(reserve_ammo_start, 0)
 	_chambered = chamber_round_enabled
 	current_ammo = get_magazine_capacity()
 	is_reloading = false
 	_reload_time_left = 0.0
+
+
+## Включает/выключает бесконечный запас (тир) и пересчитывает патроны.
+func set_infinite_reserve(enabled: bool) -> void:
+	if infinite_reserve_ammo == enabled:
+		return
+	infinite_reserve_ammo = enabled
+	_init_ammo()
+	ammo_changed.emit(current_ammo, reserve_ammo)
+
+
+## Дозаправка до полного (респавн в дезматче / смена оружия).
+func refill_ammo() -> void:
+	_init_ammo()
+	ammo_changed.emit(current_ammo, reserve_ammo)
+
+
+## Строка запаса для HUD: «∞» при бесконечном запасе.
+func get_reserve_display() -> String:
+	return "∞" if reserve_ammo < 0 else str(reserve_ammo)
+
+
+## Состояние патронов текущего оружия (для слотов 1/2 в дезматче).
+func get_weapon_state() -> Dictionary:
+	return {
+		"id": current_weapon_id,
+		"ammo": current_ammo,
+		"reserve": reserve_ammo,
+		"chambered": _chambered,
+	}
+
+
+## Отменяет текущую перезарядку (смена оружия / смерть).
+func cancel_reload() -> void:
+	if not is_reloading:
+		return
+	is_reloading = false
+	_reload_time_left = 0.0
+	_reload_needed = 0
+	ammo_changed.emit(current_ammo, reserve_ammo)
+
+
+## Применяет характеристики оружия из каталога (WeaponData).
+## saved_state — сохранённые патроны этого же оружия при переключении слота.
+func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_state: Dictionary = {}) -> void:
+	current_weapon_id = str(data.get("id", "pistol"))
+	current_weapon_name = str(data.get("name", "Оружие"))
+	damage = float(data.get("damage", 25.0))
+	head_multiplier = float(data.get("head_multiplier", 2.0))
+	fire_rate = float(data.get("fire_rate", 8.0))
+	magazine_size = int(data.get("magazine", 30))
+	reserve_ammo_start = int(data.get("reserve", 120))
+	reload_time = float(data.get("reload_time", 2.0))
+	chamber_round_enabled = bool(data.get("chamber", true))
+	recoil_pitch_impulse = float(data.get("recoil_pitch", 0.85))
+	recoil_yaw_impulse = float(data.get("recoil_yaw", 0.22))
+	recoil_back_impulse = float(data.get("recoil_back", 0.9))
+	camera_recoil_kick = float(data.get("camera_recoil", 0.28))
+	infinite_reserve_ammo = infinite_reserve
+	_fire_cooldown = 0.0
+	_recoil_pitch = 0.0
+	_recoil_yaw = 0.0
+	_recoil_back = 0.0
+	_recoil_pitch_vel = 0.0
+	_recoil_yaw_vel = 0.0
+	_recoil_back_vel = 0.0
+	_init_ammo()
+	if not saved_state.is_empty() and str(saved_state.get("id", "")) == current_weapon_id:
+		current_ammo = clampi(int(saved_state.get("ammo", current_ammo)), 0, get_magazine_capacity())
+		if infinite_reserve_ammo:
+			reserve_ammo = -1
+		else:
+			reserve_ammo = maxi(int(saved_state.get("reserve", reserve_ammo)), 0)
+		_chambered = bool(saved_state.get("chambered", _chambered))
+	ammo_changed.emit(current_ammo, reserve_ammo)
 
 
 ## Текущая ёмкость: magazine_size (+1, если включён патрон в патроннике и он дослан).
@@ -286,7 +367,7 @@ func get_magazine_capacity() -> int:
 
 ## Можно ли сейчас начать перезарядку.
 func can_reload() -> bool:
-	if is_reloading or reserve_ammo <= 0:
+	if is_reloading or reserve_ammo == 0:
 		return false
 	return current_ammo < _potential_reload_capacity()
 
@@ -301,28 +382,36 @@ func _potential_reload_capacity() -> int:
 ## Тактическая (current_ammo > 0): из запаса берётся только недостающее до
 ## magazine_size + 1. Пустая: до magazine_size.
 func start_reload() -> bool:
-	if is_reloading or reserve_ammo <= 0:
+	if is_reloading or reserve_ammo == 0:
 		return false
 	var tactical := current_ammo > 0
 	var target_capacity := _potential_reload_capacity()
 	var needed := target_capacity - current_ammo
 	if needed <= 0:
 		return false
-	needed = mini(needed, reserve_ammo)
+	if reserve_ammo > 0:
+		needed = mini(needed, reserve_ammo)
 	_reload_needed = needed
 	_reload_target_capacity = target_capacity
 	_reload_chamber_after = chamber_round_enabled and tactical
-	_reload_time_left = maxf(reload_time, 0.01)
+	# Урон по торсу замедляет перезарядку на 10–40% (CombatHealth).
+	var slow_mult := 1.0
+	if _player != null and _player.has_method("get_reload_speed_multiplier"):
+		slow_mult = float(_player.get_reload_speed_multiplier())
+	_reload_total_time = maxf(reload_time * slow_mult, 0.05)
+	_reload_time_left = _reload_total_time
 	is_reloading = true
-	reload_started.emit(_reload_time_left)
+	reload_started.emit(_reload_total_time)
 	return true
 
 
 func _finish_reload() -> void:
 	is_reloading = false
 	_reload_time_left = 0.0
-	var loaded := mini(_reload_needed, reserve_ammo)
-	reserve_ammo -= loaded
+	var loaded := _reload_needed
+	if reserve_ammo > 0:
+		loaded = mini(_reload_needed, reserve_ammo)
+		reserve_ammo -= loaded
 	current_ammo = mini(current_ammo + loaded, _reload_target_capacity)
 	_chambered = _reload_chamber_after
 	_reload_needed = 0
@@ -524,7 +613,7 @@ func _update_pose_and_transform(delta: float) -> void:
 	# Анимация перезарядки: оружие плавно опускается и заваливается набок.
 	var reload_anim := 0.0
 	if is_reloading:
-		var total := maxf(reload_time, 0.01)
+		var total := maxf(_reload_total_time, 0.01)
 		var progress := clampf(1.0 - _reload_time_left / total, 0.0, 1.0)
 		reload_anim = sin(progress * PI)
 	var reload_pos := Vector3(0.02, -0.16, 0.04) * reload_anim
@@ -628,7 +717,10 @@ func fire() -> bool:
 
 	var ray_end := origin + direction * max_range
 	var query := PhysicsRayQueryParameters3D.create(origin, ray_end)
-	query.exclude = [_player.get_rid()]
+	var exclude_rids: Array[RID] = [_player.get_rid()]
+	if _player.has_method("get_hitbox_rids"):
+		exclude_rids.append_array(_player.get_hitbox_rids())
+	query.exclude = exclude_rids
 	query.collide_with_areas = true
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 
@@ -641,7 +733,7 @@ func fire() -> bool:
 	var online = get_node_or_null("/root/Online")
 	var networked: bool = online != null and online.has_method("is_in_game") and online.is_in_game()
 	if networked:
-		online.submit_shot(origin, direction, tracer_end)
+		online.submit_shot(origin, direction, tracer_end, current_weapon_id)
 	elif not hit.is_empty():
 		var collider := hit["collider"] as Object
 		if collider != null and collider.has_method("take_damage"):

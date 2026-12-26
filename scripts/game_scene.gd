@@ -20,6 +20,16 @@ func _ready() -> void:
 		_settings.changed.connect(_on_setting_changed)
 	_apply_settings()
 
+	# Одиночная игра — исключительно стрельбище: бесконечный запас патронов,
+	# без хитбоксов и урона по игроку.
+	if player != null:
+		if player.has_method("set_combat_enabled"):
+			player.set_combat_enabled(false)
+		if player.has_method("reset_health"):
+			player.reset_health()
+		if player.weapon != null:
+			player.weapon.set_infinite_reserve(true)
+
 	# Сетевая игра (EOS): сообщаем менеджеру о входе в сцену и подписываемся
 	# на завершение сессии (хост покинул игру / потеря соединения).
 	_online = get_node_or_null("/root/Online")
@@ -28,11 +38,16 @@ func _ready() -> void:
 			_online.session_ended.connect(_on_session_ended)
 		if _online.has_method("on_game_scene_ready"):
 			_online.on_game_scene_ready(self)
+		if not _online.is_online() and _online.has_method("set_solo_activity"):
+			_online.set_solo_activity("Стрельбище")
 
 
 func _exit_tree() -> void:
-	if _online != null and _online.has_method("on_game_scene_exit"):
-		_online.on_game_scene_exit(self)
+	if _online != null:
+		if _online.has_method("set_solo_activity"):
+			_online.set_solo_activity("")
+		if _online.has_method("on_game_scene_exit"):
+			_online.on_game_scene_exit(self)
 
 
 func _on_session_ended(_reason: String) -> void:

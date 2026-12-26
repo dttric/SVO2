@@ -77,11 +77,12 @@ func _on_reload_finished() -> void:
 func _refresh_ammo() -> void:
 	if _ammo_label == null:
 		return
+	var reserve_text := "∞" if _ammo_reserve < 0 else str(_ammo_reserve)
 	if _weapon_reloading:
-		_ammo_label.text = "ПЕРЕЗАРЯДКА  %d / %d" % [_ammo_current, _ammo_reserve]
+		_ammo_label.text = "ПЕРЕЗАРЯДКА  %d / %s" % [_ammo_current, reserve_text]
 		_ammo_label.modulate = Color(0.86, 0.68, 0.4)
 		return
-	_ammo_label.text = "%d / %d" % [_ammo_current, _ammo_reserve]
+	_ammo_label.text = "%d / %s" % [_ammo_current, reserve_text]
 	if _ammo_current <= 0:
 		_ammo_label.modulate = Color(1.0, 0.34, 0.24)
 	elif _ammo_current <= 5:
@@ -97,7 +98,7 @@ func _refresh_network() -> void:
 		_net_label.text = ""
 		return
 	var lines: Array[String] = []
-	lines.append("СЕТЬ · " + ("EOS" if _online.is_eos_transport() else "ENET"))
+	lines.append("СЕТЬ" if _online.is_eos_transport() else "СЕТЬ · ENET")
 	var local_id: int = int(_online.get_local_peer_id())
 	for entry in _online.get_roster():
 		var pid := int(entry.get("peer_id", 0))

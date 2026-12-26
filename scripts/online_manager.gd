@@ -20,15 +20,30 @@ signal players_changed(players: Array)
 signal roster_changed(roster: Array)
 signal scores_changed(scores: Dictionary)
 signal session_ended(reason: String)
+signal lobby_mode_changed(mode: int)
+
+# Дезматч: события от хоста (всем пирам, включая хоста через call_local).
+signal dm_damage(victim_id: int, part: String, final_damage: float, new_hp: float, attacker_id: int, killed: bool)
+signal dm_kill(killer_id: int, victim_id: int, weapon_id: String)
+signal dm_respawn(peer_id: int, spawn_index: int)
+signal dm_stats_changed(stats: Dictionary)
+signal dm_match_ended(winner_id: int)
 
 const REMOTE_PLAYER_SCRIPT := preload("res://scripts/remote_player.gd")
 const CREDENTIALS_SCRIPT := preload("res://addons/epic-online-services-godot/heos/hcredentials.gd")
 const EOS_API := preload("res://addons/epic-online-services-godot/eos.gd")
+const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
+const DM_RULES := preload("res://scripts/deathmatch_rules.gd")
+const DISCORD_PRESENCE_SCRIPT := preload("res://addons/discord_rich_presence/discord_rich_presence.gd")
 
 const MAX_PLAYERS := 4
 const EOS_BUCKET := "SVO2RANGE"
 const TARGET_SYNC_RATE := 20.0
 const PLAYER_SYNC_RATE := 20.0
+
+## Режимы игры.
+const MODE_RANGE: int = 0
+const MODE_DEATHMATCH: int = 1
 
 ## Точки респавна для слотов 0..3 (в пределах тира, вдали от укрытий).
 const SPAWN_POINTS: Array[Vector3] = [
@@ -54,8 +69,11 @@ var in_lobby: bool = false
 var is_hosting: bool = false
 var lobby_id: String = ""
 var roster: Array = []                        # [{peer_id, name, index}]
-var scores: Dictionary = {}                   # peer_id -> int
+var scores: Dictionary = {}                   # peer_id -> int (тир)
 var last_notice: String = ""
+## Выбранный в лобби режим (синхронизируется хостом) и режим текущего матча.
+var game_mode: int = MODE_RANGE
+var current_mode: int = MODE_RANGE
 
 var local_peer_id: int = 1
 var _in_game: bool = false
@@ -68,10 +86,24 @@ var _local_spawn_applied: bool = false
 var _target_send_timer: float = 0.0
 var _player_send_timer: float = 0.0
 
+# --- Дезматч (авторитетно на хосте) ---
+var _dm_states: Dictionary = {}               # peer_id -> {hp, alive, respawn}
+var _dm_stats: Dictionary = {}                # peer_id -> {kills, deaths}
+var _dm_ended: bool = false
+
+# --- Discord Rich Presence (чистый GDScript, локальный IPC Discord) ---
+var _discord_presence: Node = null
+var _discord_app_id: String = ""
+var _presence_started_at: int = 0
+var _last_discord_activity: Dictionary = {}
+var _solo_activity: String = ""
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	display_name = _load_display_name()
+	_presence_started_at = int(Time.get_unix_time_from_system())
+	_init_discord_presence()
 	var hm = get_node_or_null("/root/HMultiplayer")
 	if hm != null:
 		hm.hosted.connect(_on_hosted)
@@ -81,6 +113,7 @@ func _ready() -> void:
 		hm.ended.connect(_on_ended)
 		hm.join_failed.connect(_on_join_failed)
 	_set_status("offline", "СЕТЬ НЕ АКТИВНА · ОТКРОЙТЕ «СЕТЕВАЯ ИГРА»")
+	_update_discord_presence()
 
 
 # ===========================================================================
@@ -277,11 +310,37 @@ func join_game(target: String) -> bool:
 	return true
 
 
-## Хост запускает матч: все участники переходят в игровую сцену.
+## Хост запускает матч в выбранном режиме (Тир или Дезматч).
 func start_match() -> void:
 	if not is_hosting or not in_lobby:
 		return
-	rpc("_rpc_start_match")
+	rpc("_rpc_start_match", game_mode)
+
+
+## Выбор режима лобби (только хост; клиенты получают его по RPC).
+func set_lobby_mode(mode: int) -> void:
+	mode = MODE_DEATHMATCH if mode == MODE_DEATHMATCH else MODE_RANGE
+	if in_lobby and not is_hosting:
+		return
+	if game_mode == mode:
+		return
+	game_mode = mode
+	lobby_mode_changed.emit(game_mode)
+	if in_lobby and is_hosting:
+		rpc("_rpc_lobby_mode", game_mode)
+	_update_discord_presence()
+
+
+func get_game_mode() -> int:
+	return game_mode
+
+
+func is_deathmatch() -> bool:
+	return current_mode == MODE_DEATHMATCH
+
+
+func get_dm_stats() -> Dictionary:
+	return _dm_stats.duplicate(true)
 
 
 ## Принудительно покинуть лобби/игру (вызывается из меню и паузы).
@@ -294,7 +353,7 @@ func leave_session() -> void:
 	_cleanup_session()
 
 
-## Вызывается игровой сценой при входе в Main.
+## Вызывается игровой сценой при входе в Main (тир) или Deathmatch.
 func on_game_scene_ready(scene: Node) -> void:
 	if not in_lobby:
 		return
@@ -306,26 +365,36 @@ func on_game_scene_ready(scene: Node) -> void:
 	_target_send_timer = 0.0
 	_player_send_timer = 0.0
 	local_peer_id = multiplayer.get_unique_id()
+	var deathmatch := current_mode == MODE_DEATHMATCH
 
-	var targets_root = scene.get_node_or_null("Targets")
-	if targets_root != null:
-		for child in targets_root.get_children():
-			if child.get("network_replica") != null:
-				child.set("network_replica", not is_hosting)
+	var player = scene.get_node_or_null("Player")
+	if player != null and player.has_method("set_combat_enabled"):
+		player.set_combat_enabled(deathmatch, local_peer_id)
+
+	if not deathmatch:
+		var targets_root = scene.get_node_or_null("Targets")
+		if targets_root != null:
+			for child in targets_root.get_children():
+				if child.get("network_replica") != null:
+					child.set("network_replica", not is_hosting)
 
 	if is_hosting:
 		if _find_roster_entry(local_peer_id).is_empty():
 			roster.append({"peer_id": local_peer_id, "name": display_name, "index": 0})
 		if not scores.has(local_peer_id):
 			scores[local_peer_id] = 0
+		rpc("_rpc_lobby_mode", current_mode)
 		rpc("_rpc_roster", roster.duplicate(true))
 		rpc("_rpc_scores", scores.duplicate(true))
+		if deathmatch:
+			_init_dm_match()
 
 	_sync_avatars()
 	_apply_local_spawn()
 	roster_changed.emit(roster.duplicate(true))
 	scores_changed.emit(scores.duplicate(true))
 	_set_status("ready", "%s: В ИГРЕ" % ("EOS" if is_eos_transport() else "ENET"))
+	_update_discord_presence()
 
 
 func on_game_scene_exit(scene: Node) -> void:
@@ -336,19 +405,21 @@ func on_game_scene_exit(scene: Node) -> void:
 	_avatars.clear()
 	_avatars_root = null
 	_local_spawn_applied = false
+	_update_discord_presence()
 
 
 ## Вызывается оружием игрока при каждом выстреле в сетевой игре.
-## origin/direction — физический ствол (Muzzle Forward), end_point — для трассера.
-func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3) -> void:
+## origin/direction — физический ствол (Muzzle Forward), end_point — для трассера,
+## weapon_id — идентификатор оружия из каталога (для урона в дезматче).
+func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
 	if not is_in_game():
 		return
 	var dir := direction.normalized()
 	if is_hosting:
-		_resolve_shot(local_peer_id, origin, dir)
+		_resolve_shot(local_peer_id, origin, dir, weapon_id)
 		_broadcast_shot_fx(local_peer_id, origin, end_point)
 	else:
-		_rpc_request_shot.rpc_id(1, origin, dir, end_point)
+		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id)
 
 
 func _physics_process(delta: float) -> void:
@@ -365,10 +436,13 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if is_hosting:
-		_target_send_timer += delta
-		if _target_send_timer >= 1.0 / TARGET_SYNC_RATE:
-			_target_send_timer = 0.0
-			_send_target_snapshot(scene)
+		if current_mode == MODE_DEATHMATCH:
+			_dm_update_respawns(delta)
+		else:
+			_target_send_timer += delta
+			if _target_send_timer >= 1.0 / TARGET_SYNC_RATE:
+				_target_send_timer = 0.0
+				_send_target_snapshot(scene)
 
 	_player_send_timer += delta
 	if _player_send_timer >= 1.0 / PLAYER_SYNC_RATE:
@@ -388,6 +462,122 @@ func _physics_process(delta: float) -> void:
 
 
 # ===========================================================================
+# Дезматч: логика хоста, урон по частям тела, респавн, счёт
+# ===========================================================================
+
+func _init_dm_match() -> void:
+	_dm_states = {}
+	_dm_stats = {}
+	_dm_ended = false
+	for entry in roster:
+		var pid := int(entry.get("peer_id", 0))
+		_dm_states[pid] = {"hp": 100.0, "alive": true, "respawn": 0.0}
+		_dm_stats[pid] = {"kills": 0, "deaths": 0}
+	rpc("_rpc_dm_stats", _dm_stats.duplicate(true))
+	dm_stats_changed.emit(_dm_stats.duplicate(true))
+
+
+func _dm_update_respawns(delta: float) -> void:
+	if _dm_ended:
+		return
+	for pid in _dm_states.keys():
+		var state: Dictionary = _dm_states[pid]
+		if bool(state.get("alive", true)):
+			continue
+		state["respawn"] = float(state.get("respawn", 0.0)) - delta
+		if float(state["respawn"]) <= 0.0:
+			_dm_respawn_peer(int(pid))
+
+
+func _dm_respawn_peer(pid: int) -> void:
+	if not _dm_states.has(pid) or _dm_ended:
+		return
+	var state: Dictionary = _dm_states[pid]
+	state["alive"] = true
+	state["hp"] = 100.0
+	state["respawn"] = 0.0
+	var spawn_index := randi() % DM_RULES.SPAWN_POINTS.size()
+	rpc("_rpc_dm_respawn", pid, spawn_index)
+
+
+## Хост применяет попадание по игроку (часть тела уже определена по хитбоксу).
+func _dm_apply_hit(shooter_id: int, victim_id: int, part: String, weapon_id: String) -> void:
+	if _dm_ended or shooter_id == victim_id:
+		return
+	if not _dm_states.has(victim_id) or not _dm_states.has(shooter_id):
+		return
+	var victim_state: Dictionary = _dm_states[victim_id]
+	if not bool(victim_state.get("alive", true)):
+		return
+	var weapon := WEAPON_DATA.get_weapon(weapon_id)
+	var mult := WEAPON_DATA.part_multiplier(part, float(weapon.get("head_multiplier", 1.5)))
+	var final_damage := float(weapon.get("damage", 25.0)) * mult
+	victim_state["hp"] = maxf(float(victim_state.get("hp", 100.0)) - final_damage, 0.0)
+	var killed: bool = float(victim_state["hp"]) <= 0.0
+	if killed:
+		victim_state["alive"] = false
+		victim_state["respawn"] = DM_RULES.RESPAWN_DELAY
+		_dm_stats[victim_id]["deaths"] = int(_dm_stats[victim_id].get("deaths", 0)) + 1
+		_dm_stats[shooter_id]["kills"] = int(_dm_stats[shooter_id].get("kills", 0)) + 1
+		rpc("_rpc_dm_stats", _dm_stats.duplicate(true))
+	rpc("_rpc_dm_damage", victim_id, part, final_damage, float(victim_state["hp"]), shooter_id, killed)
+	if killed:
+		rpc("_rpc_dm_kill", shooter_id, victim_id, weapon_id)
+		if int(_dm_stats[shooter_id].get("kills", 0)) >= DM_RULES.KILL_LIMIT:
+			_dm_finish_match(shooter_id)
+
+
+func _dm_finish_match(winner_id: int) -> void:
+	if _dm_ended:
+		return
+	_dm_ended = true
+	rpc("_rpc_dm_match_ended", winner_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_dm_stats(stats: Dictionary) -> void:
+	_dm_stats = stats.duplicate(true)
+	dm_stats_changed.emit(_dm_stats.duplicate(true))
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_dm_damage(victim_id: int, part: String, final_damage: float, new_hp: float, attacker_id: int, killed: bool) -> void:
+	var scene := _active_scene()
+	if scene != null and scene.has_method("handle_dm_damage"):
+		scene.handle_dm_damage(victim_id, part, final_damage, new_hp, attacker_id, killed)
+	dm_damage.emit(victim_id, part, final_damage, new_hp, attacker_id, killed)
+	# Скрываем/показываем удалённого убитого до респавна.
+	if victim_id != local_peer_id:
+		var avatar = _avatars.get(victim_id)
+		if avatar != null and is_instance_valid(avatar) and avatar.has_method("set_alive_visual"):
+			avatar.set_alive_visual(not killed)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_dm_kill(killer_id: int, victim_id: int, weapon_id: String) -> void:
+	dm_kill.emit(killer_id, victim_id, weapon_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_dm_respawn(peer_id: int, spawn_index: int) -> void:
+	var pos: Vector3 = DM_RULES.get_spawn_point(spawn_index)
+	if peer_id != local_peer_id:
+		var avatar = _avatars.get(peer_id)
+		if avatar != null and is_instance_valid(avatar):
+			if avatar.has_method("force_position"):
+				avatar.force_position(pos, 0.0)
+			if avatar.has_method("set_alive_visual"):
+				avatar.set_alive_visual(true)
+	dm_respawn.emit(peer_id, spawn_index)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_dm_match_ended(winner_id: int) -> void:
+	_dm_ended = true
+	dm_match_ended.emit(winner_id)
+
+
+# ===========================================================================
 # EOS / HMultiplayer события
 # ===========================================================================
 
@@ -401,11 +591,14 @@ func _on_hosted() -> void:
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
 	roster = [{"peer_id": local_peer_id, "name": display_name, "index": 0}]
 	scores = {local_peer_id: 0}
+	current_mode = MODE_RANGE
 	_set_status("ready", "ЛОББИ СОЗДАНО · ОЖИДАНИЕ ИГРОКОВ")
 	lobby_changed.emit(lobby_id, true)
+	lobby_mode_changed.emit(game_mode)
 	players_changed.emit(roster.duplicate(true))
 	roster_changed.emit(roster.duplicate(true))
 	scores_changed.emit(scores.duplicate(true))
+	_update_discord_presence()
 
 
 func _on_joined() -> void:
@@ -416,9 +609,17 @@ func _on_joined() -> void:
 	is_hosting = false
 	local_peer_id = multiplayer.get_unique_id()
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
+	roster = []
+	scores = {}
+	_dm_states = {}
+	_dm_stats = {}
+	current_mode = MODE_RANGE
+	game_mode = MODE_RANGE
 	_set_status("ready", "ПОДКЛЮЧЕНО К ЛОББИ · ОЖИДАНИЕ ХОЗЯИНА")
 	lobby_changed.emit(lobby_id, false)
+	lobby_mode_changed.emit(game_mode)
 	players_changed.emit(roster.duplicate(true))
+	_update_discord_presence()
 
 
 func _on_peer_joined(peer_id: int) -> void:
@@ -438,26 +639,39 @@ func _on_peer_joined(peer_id: int) -> void:
 	scores[peer_id] = 0
 	rpc("_rpc_roster", roster.duplicate(true))
 	rpc("_rpc_scores", scores.duplicate(true))
+	rpc_id(peer_id, "_rpc_lobby_mode", current_mode if _in_game else game_mode)
 	players_changed.emit(roster.duplicate(true))
 	roster_changed.emit(roster.duplicate(true))
 	scores_changed.emit(scores.duplicate(true))
 	if _in_game:
+		if current_mode == MODE_DEATHMATCH:
+			_dm_states[peer_id] = {"hp": 100.0, "alive": true, "respawn": 0.0}
+			_dm_stats[peer_id] = {"kills": 0, "deaths": 0}
+			rpc("_rpc_dm_stats", _dm_stats.duplicate(true))
+			dm_stats_changed.emit(_dm_stats.duplicate(true))
 		_sync_avatars()
-		# Подключившийся во время матча сразу попадает в игру.
-		rpc_id(peer_id, "_rpc_join_game_scene")
+		# Подключившийся во время матча сразу попадает в игру (в том же режиме).
+		rpc_id(peer_id, "_rpc_join_game_scene", current_mode)
+	_update_discord_presence()
 
 
 func _on_peer_left(peer_id: int) -> void:
 	if not is_hosting or _leaving:
 		return
 	_remove_from_roster(peer_id)
+	_dm_states.erase(peer_id)
+	_dm_stats.erase(peer_id)
 	rpc("_rpc_roster", roster.duplicate(true))
 	rpc("_rpc_scores", scores.duplicate(true))
+	if _in_game and current_mode == MODE_DEATHMATCH:
+		rpc("_rpc_dm_stats", _dm_stats.duplicate(true))
+		dm_stats_changed.emit(_dm_stats.duplicate(true))
 	players_changed.emit(roster.duplicate(true))
 	roster_changed.emit(roster.duplicate(true))
 	scores_changed.emit(scores.duplicate(true))
 	if _in_game:
 		_sync_avatars()
+	_update_discord_presence()
 
 
 func _on_ended(reason) -> void:
@@ -481,15 +695,32 @@ func _on_join_failed() -> void:
 # ===========================================================================
 
 @rpc("authority", "call_local", "reliable")
-func _rpc_start_match() -> void:
+func _rpc_start_match(mode: int) -> void:
+	current_mode = MODE_DEATHMATCH if mode == MODE_DEATHMATCH else MODE_RANGE
+	game_mode = current_mode
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	get_tree().change_scene_to_file(_scene_for_mode(current_mode))
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_join_game_scene() -> void:
+func _rpc_join_game_scene(mode: int) -> void:
+	current_mode = MODE_DEATHMATCH if mode == MODE_DEATHMATCH else MODE_RANGE
+	game_mode = current_mode
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	get_tree().change_scene_to_file(_scene_for_mode(current_mode))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_lobby_mode(mode: int) -> void:
+	game_mode = MODE_DEATHMATCH if mode == MODE_DEATHMATCH else MODE_RANGE
+	if not _in_game:
+		current_mode = game_mode
+	lobby_mode_changed.emit(game_mode)
+	_update_discord_presence()
+
+
+func _scene_for_mode(mode: int) -> String:
+	return "res://scenes/deathmatch.tscn" if mode == MODE_DEATHMATCH else "res://scenes/main.tscn"
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -543,13 +774,13 @@ func _apply_remote_player_state(peer_id: int, pos: Vector3, cam_yaw: float, aim_
 # ===========================================================================
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3) -> void:
+func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
 	if not is_hosting:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if _find_roster_entry(sender).is_empty():
 		return
-	_resolve_shot(sender, origin, direction.normalized())
+	_resolve_shot(sender, origin, direction.normalized(), weapon_id)
 	_broadcast_shot_fx(sender, origin, end_point)
 
 
@@ -558,31 +789,64 @@ func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> 
 	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
 
 
-## Хост-авторитет: луч по физическому стволу, урон мишени и начисление очков.
-func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3) -> void:
+## Хост-авторитет: луч по физическому стволу.
+## В тире — урон мишени и очки; в дезматче — урон игроку по части тела с учётом множителя оружия.
+## Просит хост-авторитет применить выстрел.
+## В дезматче выстрелы мёртвого стрелка игнорируются.
+func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, weapon_id: String = "rifle") -> void:
 	var scene := _active_scene()
 	if scene == null:
 		return
+	if current_mode == MODE_DEATHMATCH:
+		var shooter_state: Dictionary = _dm_states.get(shooter_peer_id, {})
+		if not shooter_state.is_empty() and not bool(shooter_state.get("alive", true)):
+			return
 	var player = scene.get_node_or_null("Player")
 	var max_range := 100.0
-	var damage := 25.0
 	if player != null and player.weapon != null:
 		max_range = player.weapon.max_range
-		damage = player.weapon.damage
+
+	var exclude_rids: Array[RID] = []
+	if player != null and shooter_peer_id == local_peer_id:
+		exclude_rids.append(player.get_rid())
+		if player.has_method("get_hitbox_rids"):
+			exclude_rids.append_array(player.get_hitbox_rids())
+	if current_mode == MODE_DEATHMATCH:
+		# У локального игрока капсула CharacterBody3D больше хитбоксов и
+		# перехватила бы луч раньше Area3D-хитбоксов. В дезматче попадания
+		# считаются только по хитбоксам частей тела, поэтому капсулу
+		# локального игрока исключаем всегда (даже когда стреляет клиент,
+		# а хост является целью).
+		if player != null and not exclude_rids.has(player.get_rid()):
+			exclude_rids.append(player.get_rid())
+	if shooter_peer_id != local_peer_id:
+		var shooter_avatar = _avatars.get(shooter_peer_id)
+		if shooter_avatar != null and is_instance_valid(shooter_avatar) and shooter_avatar.has_method("get_hitbox_rids"):
+			exclude_rids.append_array(shooter_avatar.get_hitbox_rids())
 
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * max_range)
-	if player != null:
-		query.exclude = [player.get_rid()]
+	query.exclude = exclude_rids
 	query.collide_with_areas = true
 	var hit: Dictionary = scene.get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return
 	var collider := hit["collider"] as Object
-	if collider == null or not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
+	if collider == null:
+		return
+
+	if current_mode == MODE_DEATHMATCH:
+		# Хитбокс части тела — Area3D с метаданными body_part и owner_peer_id.
+		if collider.has_meta("body_part"):
+			var victim_id := int(collider.get_meta("owner_peer_id", 0))
+			_dm_apply_hit(shooter_peer_id, victim_id, str(collider.get_meta("body_part")), weapon_id)
+		return
+
+	# Режим тира: обычные мишени.
+	if not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
 		return
 	if bool(collider.get("network_replica")):
 		return
-	var applied: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
+	var applied: bool = bool(collider.call("take_damage", 25.0, hit["position"], hit["normal"]))
 	if not applied:
 		return
 	var points := int(collider.call("get_score_value"))
@@ -685,7 +949,8 @@ func _sync_avatars() -> void:
 		if avatar == null or not is_instance_valid(avatar):
 			avatar = REMOTE_PLAYER_SCRIPT.new()
 			var index := clampi(int(entry.get("index", 0)), 0, SPAWN_POINTS.size() - 1)
-			avatar.setup(pid, str(entry.get("name", "Player")), SPAWN_POINTS[index])
+			var combat := current_mode == MODE_DEATHMATCH
+			avatar.setup(pid, str(entry.get("name", "Player")), _game_spawn_position(index), combat)
 			_avatars_root.add_child(avatar)
 			_avatars[pid] = avatar
 		else:
@@ -709,7 +974,7 @@ func _apply_local_spawn() -> void:
 	if player == null:
 		return
 	var index := clampi(int(entry.get("index", 0)), 0, SPAWN_POINTS.size() - 1)
-	player.global_position = SPAWN_POINTS[index]
+	player.global_position = _game_spawn_position(index)
 	player.velocity = Vector3.ZERO
 	player.rotation.y = 0.0
 	player.cam_yaw = 0.0
@@ -717,6 +982,12 @@ func _apply_local_spawn() -> void:
 	player.cam_pitch = 0.0
 	player.aim_pitch = 0.0
 	_local_spawn_applied = true
+
+
+func _game_spawn_position(index: int) -> Vector3:
+	if current_mode == MODE_DEATHMATCH:
+		return DM_RULES.get_spawn_point(index)
+	return SPAWN_POINTS[clampi(index, 0, SPAWN_POINTS.size() - 1)]
 
 
 func _find_roster_entry(peer_id: int) -> Dictionary:
@@ -754,6 +1025,11 @@ func _cleanup_session() -> void:
 	lobby_id = ""
 	roster = []
 	scores = {}
+	_dm_states = {}
+	_dm_stats = {}
+	_dm_ended = false
+	current_mode = MODE_RANGE
+	game_mode = MODE_RANGE
 	_target_send_timer = 0.0
 	_player_send_timer = 0.0
 	_local_spawn_applied = false
@@ -765,9 +1041,12 @@ func _cleanup_session() -> void:
 	_avatars_root = null
 	_game_scene = null
 	lobby_changed.emit("", false)
+	lobby_mode_changed.emit(game_mode)
 	players_changed.emit([])
 	roster_changed.emit([])
 	scores_changed.emit({})
+	dm_stats_changed.emit({})
+	_update_discord_presence()
 
 
 func _set_status(code: String, text: String) -> void:
@@ -853,3 +1132,95 @@ func _load_display_name() -> String:
 		if saved != "":
 			return saved
 	return "Player-%03d" % (randi() % 1000)
+
+
+# ===========================================================================
+# Discord Rich Presence (чистый GDScript, локальный IPC Discord; app_id из discord.cfg)
+# ===========================================================================
+
+func _init_discord_presence() -> void:
+	_discord_app_id = _load_discord_app_id()
+	if _discord_app_id == "":
+		return
+	var presence = DISCORD_PRESENCE_SCRIPT.new()
+	presence.name = "DiscordRichPresence"
+	presence.app_id = _discord_app_id
+	add_child(presence)
+	_discord_presence = presence
+	if presence.has_signal("presence_connected"):
+		presence.presence_connected.connect(_on_discord_connected)
+	_update_discord_presence()
+
+
+func _on_discord_connected(_user: Dictionary) -> void:
+	_last_discord_activity = {}
+	_update_discord_presence()
+
+
+func _load_discord_app_id() -> String:
+	var env_id := OS.get_environment("DISCORD_APP_ID").strip_edges()
+	if env_id != "":
+		return env_id
+	var result := str(ProjectSettings.get_setting("discord/app_id", "")).strip_edges()
+	for path in ["res://discord.cfg", "user://discord.cfg"]:
+		var cfg := ConfigFile.new()
+		if cfg.load(path) == OK:
+			var value := str(cfg.get_value("discord", "app_id", "")).strip_edges()
+			if value != "":
+				result = value
+	return result
+
+
+func get_discord_app_id() -> String:
+	return _discord_app_id
+
+
+func has_discord_presence() -> bool:
+	return _discord_presence != null and is_instance_valid(_discord_presence)
+
+
+## Одиночная активность для Rich Presence («Стрельбище» / «Дезматч» / пусто).
+## В сетевой игре не используется — там показывается лобби и режим.
+func set_solo_activity(title: String) -> void:
+	if _solo_activity == title:
+		return
+	_solo_activity = title
+	_update_discord_presence()
+
+
+## Activity для Discord Rich Presence: игровой режим и количество людей в лобби.
+func get_discord_activity() -> Dictionary:
+	var activity := {
+		"details": "В главном меню",
+		"state": "Стрельбище · Дезматч",
+		"timestamps": {"start": _presence_started_at},
+	}
+	if in_lobby:
+		var players_count := maxi(roster.size(), 1)
+		var active_mode := current_mode if _in_game else game_mode
+		var mode_title := "Дезматч" if active_mode == MODE_DEATHMATCH else "Стрельбище"
+		if _in_game:
+			activity["details"] = mode_title
+			activity["state"] = "В лобби: %d / %d игроков" % [players_count, MAX_PLAYERS]
+		else:
+			activity["details"] = "Лобби · " + mode_title
+			activity["state"] = "Игроков в лобби: %d / %d" % [players_count, MAX_PLAYERS]
+		activity["party"] = {
+			"id": lobby_id if lobby_id != "" else "svo2-solo",
+			"size": [players_count, MAX_PLAYERS],
+		}
+	elif _solo_activity != "":
+		activity["details"] = "Одиночная игра · " + _solo_activity
+		activity["state"] = "1 игрок"
+	return activity
+
+
+func _update_discord_presence() -> void:
+	if _discord_presence == null or not is_instance_valid(_discord_presence):
+		return
+	var activity := get_discord_activity()
+	if activity == _last_discord_activity:
+		return
+	_last_discord_activity = activity.duplicate(true)
+	if _discord_presence.has_method("set_activity"):
+		_discord_presence.set_activity(activity)

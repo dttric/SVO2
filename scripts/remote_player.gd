@@ -4,6 +4,8 @@ extends Node3D
 ## Строится процедурно из низкополигональных боксов в стиле PS1 (без внешних моделей).
 ## Позиция, поворот и прицел плавно интерполируются к последнему состоянию от хоста.
 
+const HITBOX_LAYER: int = 4
+
 var peer_id: int = 0
 var display_name: String = ""
 
@@ -13,6 +15,8 @@ var _head: Node3D
 var _weapon: Node3D
 var _name_label: Label3D
 var _flash_light: OmniLight3D
+var _combat_hitboxes: Array[Area3D] = []
+var _combat_hitbox_rids: Array[RID] = []
 
 var _target_position: Vector3 = Vector3.ZERO
 var _target_yaw: float = 0.0
@@ -23,8 +27,9 @@ var _has_state: bool = false
 var _flash_timer: float = 0.0
 
 
-## Вызывается до добавления в дерево: задаёт ник, слот и точку спавна.
-func setup(pid: int, pname: String, spawn_position: Vector3) -> void:
+## Вызывается до добавления в дерево: задаёт ник, слот, точку спавна.
+## combat = true — создаёт хитбоксы частей тела (для дезматча).
+func setup(pid: int, pname: String, spawn_position: Vector3, combat: bool = false) -> void:
 	peer_id = pid
 	display_name = pname
 	position = spawn_position
@@ -35,7 +40,60 @@ func setup(pid: int, pname: String, spawn_position: Vector3) -> void:
 	_target_pitch = 0.0
 	if not _built:
 		_build_visual()
+	if combat and _combat_hitboxes.is_empty():
+		_build_combat_hitboxes()
 	set_display_name(pname)
+
+
+func _build_combat_hitboxes() -> void:
+	if _body == null:
+		return
+	var specs: Array[Dictionary] = [
+		{"part": "head", "size": Vector3(0.30, 0.32, 0.30), "pos": Vector3(0.0, 1.63, 0.0)},
+		{"part": "torso", "size": Vector3(0.50, 0.68, 0.32), "pos": Vector3(0.0, 1.13, 0.0)},
+		{"part": "arms", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(-0.31, 1.14, -0.05)},
+		{"part": "arms", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(0.31, 1.14, -0.05)},
+		{"part": "legs", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(-0.11, 0.42, 0.0)},
+		{"part": "legs", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(0.11, 0.42, 0.0)},
+	]
+	for spec in specs:
+		var area := Area3D.new()
+		area.collision_layer = HITBOX_LAYER
+		area.collision_mask = 0
+		area.monitoring = false
+		area.monitorable = true
+		area.set_meta("body_part", str(spec["part"]))
+		area.set_meta("owner_peer_id", peer_id)
+		var shape_node := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = spec["size"]
+		shape_node.shape = box
+		shape_node.position = spec["pos"]
+		area.add_child(shape_node)
+		_body.add_child(area)
+		_combat_hitboxes.append(area)
+		_combat_hitbox_rids.append(area.get_rid())
+
+
+func get_hitbox_rids() -> Array[RID]:
+	return _combat_hitbox_rids
+
+
+## Принудительно поставить аватара в точку (респавн).
+func force_position(pos: Vector3, yaw: float = 0.0) -> void:
+	global_position = pos
+	_target_position = pos
+	rotation.y = yaw
+	_target_yaw = yaw
+	_target_aim_yaw = yaw
+	_has_state = true
+
+
+## Скрыть/показать аватара убитого игрока и отключить его хитбоксы.
+func set_alive_visual(alive: bool) -> void:
+	visible = alive
+	for area in _combat_hitboxes:
+		area.collision_layer = HITBOX_LAYER if alive else 0
 
 
 func _ready() -> void:

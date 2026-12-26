@@ -1,4 +1,4 @@
-﻿shader_type canvas_item;
+shader_type canvas_item;
 render_mode unshaded;
 
 // Постобработка линзы «нательной камеры» + ретро-фильтр PS1.

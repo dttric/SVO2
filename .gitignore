@@ -4,6 +4,8 @@
 # EOS credentials (never commit real keys)
 /eos.cfg
 eos.cfg
-
+# Discord Application ID config (local)
+/discord.cfg
+discord.cfg
 # Godot/EOSG locked library backups
 addons/epic-online-services-godot/bin/windows/~*

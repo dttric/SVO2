@@ -1,6 +1,6 @@
 extends Control
 
-## Главное меню игры: «Играть», «Сетевая игра» (EOS), «Настройки», «Выход».
+## Главное меню игры: «Стрельбище», «Сетевая игра», «Настройки», «Выход».
 ## Тёмный PS1-фон рисуется шейдером menu_background, интерфейс строится кодом.
 
 const MENU_BG_SHADER := preload("res://shaders/menu_background.gdshader")
@@ -82,7 +82,7 @@ func _build_menu() -> void:
 	column.add_child(title)
 
 	var subtitle := Label.new()
-	subtitle.text = "ТАКТИЧЕСКИЙ ТИР // BODYCAM"
+	subtitle.text = "ТАКТИЧЕСКИЙ ТИР И ДЕЗМАТЧ // BODYCAM"
 	UIStyle.style_label(subtitle, 21, UIStyle.COLOR_ACCENT)
 	column.add_child(subtitle)
 
@@ -110,9 +110,9 @@ func _build_menu() -> void:
 	_menu_box.add_theme_constant_override("separation", 10)
 	column.add_child(_menu_box)
 
-	_play_button = _make_button("ИГРАТЬ", _on_play_pressed)
+	_play_button = _make_button("СТРЕЛЬБИЩЕ", _on_play_pressed)
 	_menu_box.add_child(_play_button)
-	_menu_box.add_child(_make_button("СЕТЕВАЯ ИГРА (EOS)", _open_network))
+	_menu_box.add_child(_make_button("СЕТЕВАЯ ИГРА", _open_network))
 	_menu_box.add_child(_make_button("НАСТРОЙКИ", _open_settings))
 	_menu_box.add_child(_make_button("ВЫХОД", _on_quit_pressed))
 
@@ -121,7 +121,7 @@ func _build_menu() -> void:
 	column.add_child(expand)
 
 	var footer := Label.new()
-	footer.text = "WASD — движение · ПКМ — прицел · V — режим прицела · Esc — пауза · СЕТЬ: EOS P2P // v0.6"
+	footer.text = "WASD — движение · ПКМ — прицел · V — режим прицела · Esc — пауза · SVO2 // v0.7"
 	UIStyle.style_label(footer, 14, UIStyle.COLOR_TEXT_DIM)
 	column.add_child(footer)
 
@@ -213,6 +213,10 @@ func _leave_if_online() -> void:
 
 func _on_play_pressed() -> void:
 	await _leave_if_online()
+	# Одиночный режим — только стрельбище.
+	if _online != null:
+		_online.current_mode = 0
+		_online.game_mode = 0
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
