@@ -87,7 +87,7 @@
 Плагин **EOSG 3.1.0** (Epic Online Services for Godot, MIT, `addons/epic-online-services-godot`) уже включён в проект: GDExtension, все автозагрузки `H*` и `EOSGMultiplayerPeer` (Windows-библиотеки; для других платформ замените `bin/` из релиза EOSG).
 
 1. Создайте продукт в [Epic Developer Portal](https://dev.epicgames.com/portal) и возьмите значения из **Product Settings** и **Clients**: `product_id`, `sandbox_id`, `deployment_id`, `client_id`, `client_secret` (и при желании `encryption_key`).
-2. Скопируйте `eos.cfg.example` в `eos.cfg` рядом с `project.godot` и заполните. `eos.cfg` в `.gitignore` — ключи не попадают в репозиторий.
+2. Скопируйте `eos.cfg.example` в `user://eos.cfg` (на Windows это `%APPDATA%\Godot\app_userdata\SVO2\eos.cfg`) и заполните — так ключи физически не лежат в папке проекта и не могут случайно попасть в экспорт. `res://eos.cfg` рядом с `project.godot` тоже поддерживается (он в `.gitignore`, а плагин экспорта шифрует его в `eos.dat` и не пускает в PCK открытым), но `user://eos.cfg` надёжнее.
 
 ```ini
 [eos]
@@ -101,7 +101,7 @@ client_secret="..."
 encryption_key=""
 ```
 
-Источники ключей (по возрастанию приоритета): **Project Settings → Eosg → Credentials** → `res://eos.cfg` → `user://eos.cfg` → переменные окружения `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`, `EOS_CLIENT_SECRET`, `EOS_PRODUCT_NAME`, `EOS_PRODUCT_VERSION`, `EOS_ENCRYPTION_KEY`.
+Источники ключей (по возрастанию приоритета): **Project Settings → Eosg → Credentials** → `res://eos.cfg` → `res://eos.dat` (шифрованный) → `user://eos.cfg` → `user://eos.dat` (шифрованный) → переменные окружения `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`, `EOS_CLIENT_SECRET`, `EOS_PRODUCT_NAME`, `EOS_PRODUCT_VERSION`, `EOS_ENCRYPTION_KEY`.
 
 > Важно: `eos.cfg` читается через Godot `ConfigFile`, поэтому комментарии в нём должны начинаться с `;` (не с `#`), а ключи — лежать в секции `[eos]`.
 
@@ -155,7 +155,9 @@ godot --path . --eosg-transport=enet
 - **Счёт и HUD:** в тире `Online.scores` — авторитетная таблица; HUD (`scripts/hud.gd`) по сигналам `roster_changed`/`scores_changed` рисует в `NetLabel` список игроков с очками, а свой счёт получает через привычный сигнал `FPSPlayer.target_hit`. В дезматче HUD (`scripts/dm_hud.gd`) получает статистику из `dm_stats_changed`, а деньги/магазин/боезапас ведёт локально на основе подтверждённых хостовых событий (`dm_kill`, `dm_respawn`, `dm_damage`).
 - **Завершение сессии:** при выходе хоста/потере связи `HMultiplayer.ended` очищает состояние, `game_scene.gd` / `deathmatch_scene.gd` возвращают игрока в главное меню с уведомлением; при выходе через паузу сначала вызывается `Online.leave_session()` (`HMultiplayer.leave_async()`), чтобы корректно закрыть лобби.
 
-**Шифрование EOS-ключей при экспорте:** исходный `eos.cfg` в экспортную сборку не попадает. Включённый плагин `addons/eos_export` при каждой экспортной сборке (из редактора или через `--export-release`/`--export-debug`) шифрует `eos.cfg` (или `user://eos.cfg`) алгоритмом AES-256-CBC + HMAC-SHA256 со случайным ключом, сгенерированным на этот экспорт, и добавляет в PCK только бинарный `eos.dat` (ключ обфусцирован внутри него). В рантайме `Online._load_credentials()` расшифровывает `res://eos.dat` (см. `scripts/eos_secrets.gd`). В `.gitignore` и `exclude_filter` исходный `eos.cfg` защищён от случайного экспорта.
+**Шифрование EOS-ключей при экспорте:** исходный `eos.cfg` в экспортную сборку не попадает. Включённый плагин `addons/eos_export` при каждой экспортной сборке (из редактора или через `--export-release`/`--export-debug`) шифрует `res://eos.cfg` или `user://eos.cfg` алгоритмом AES-256-CBC + HMAC-SHA256 со случайным ключом, сгенерированным на этот экспорт, и добавляет в PCK только бинарный `eos.dat` (ключ обфусцирован внутри него). В рантайме `Online._load_credentials()` расшифровывает `res://eos.dat` (см. `scripts/eos_secrets.gd`). В `.gitignore` и `exclude_filter` исходный `eos.cfg` защищён от случайного экспорта.
+
+PCK экспортируется отдельным файлом рядом с exe (`binary_format/embed_pck=false`): в папке сборки лежат `SVO2.exe`, `SVO2.pck` и библиотеки. После изменения `project.godot`/`export_presets.cfg` перезапустите редактор Godot, чтобы он перечитал настройки и подключил плагин экспорта.
 
 > Встроенное PCK-шифрование Godot (`Encrypt PCK` / `Encrypt Directory` в Export → Encryption) требует собственных экспортных шаблонов, собранных с тем же `SCRIPT_AES256_ENCRYPTION_KEY`; с официальными шаблонами такая сборка не запускается («Can't open encrypted pack directory»). Поэтому в пресете оно отключено, а шифрование EOS-ключей делает плагин. Помните: `client_secret` в клиентской сборке в любом случае можно извлечь при целенаправленном реверсе — это защита от случайного слива/просмотра PCK; для полноценной защиты нужен бэкенд, которому клиент не передаёт `client_secret`.
 
