@@ -22,6 +22,20 @@ signal reload_started(duration: float)
 signal reload_finished()
 signal dry_fired()
 
+## Каталог оружия и процедурные 3D-модели (PS1-стиль).
+const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
+const WEAPON_MODELS := preload("res://scripts/weapon_models.gd")
+## Статические меши WeaponRig из player.tscn (исходная модель винтовки):
+## на старте скрываются и заменяются моделями из weapon_models.gd.
+## RedDotMesh, RedDot, Muzzle, MuzzleFlash, LaserOrigin, Flashlight,
+## LaserBeam и LaserDot остаются общими для всех видов оружия.
+const ORIGINAL_VISUAL_NODES: Array[String] = [
+	"Receiver", "Handguard", "Barrel", "Stock", "Grip", "Magazine",
+	"SightBase", "SightPostLeft", "SightPostRight", "SightTop",
+	"Foregrip", "LaserModule", "LightModule",
+	"RightHand", "RightForearm", "LeftHand", "LeftForearm",
+]
+
 enum AimMode { CLASSIC = 0, CANTED = 1 }
 
 @export_group("Позы (в пространстве камеры)")
@@ -143,6 +157,10 @@ var is_reloading: bool = false
 var current_weapon_id: String = "rifle"
 var current_weapon_name: String = "Винтовка АК"
 var head_multiplier: float = 2.5
+var current_pellets: int = 1
+var current_spread_deg: float = 0.0
+var _weapon_models: Dictionary = {}
+var _model_root: Node3D
 
 const MUZZLE_FLASH_DURATION: float = 0.05
 
@@ -206,6 +224,9 @@ func _ready() -> void:
 	laser_dot.visible = false
 	flashlight.visible = false
 
+	# Модели всех видов оружия (пистолет, ПП, дробовик, винтовка, снайперка).
+	_init_weapon_models()
+
 	# Патроны и звук пустого щелчка (генерируется процедурно, без внешних файлов).
 	_init_ammo()
 	_dry_fire_player = AudioStreamPlayer.new()
@@ -222,6 +243,40 @@ func _ready() -> void:
 
 func _to_radians(degrees: Vector3) -> Vector3:
 	return Vector3(deg_to_rad(degrees.x), deg_to_rad(degrees.y), deg_to_rad(degrees.z))
+
+
+# ---------------------------------------------------------------------------
+# Модели оружия
+# ---------------------------------------------------------------------------
+
+func _init_weapon_models() -> void:
+	for node_name in ORIGINAL_VISUAL_NODES:
+		var original := get_node_or_null(NodePath(node_name)) as Node3D
+		if original != null:
+			original.visible = false
+	_model_root = Node3D.new()
+	_model_root.name = "WeaponModels"
+	add_child(_model_root)
+	for weapon_id in WEAPON_DATA.ORDER:
+		var model: Node3D = WEAPON_MODELS.build(weapon_id)
+		_model_root.add_child(model)
+		_weapon_models[weapon_id] = model
+	_apply_weapon_visuals()
+
+
+## Показывает модель текущего оружия и переставляет дуло/ЛЦУ/фонарик под неё.
+func _apply_weapon_visuals() -> void:
+	for weapon_id in _weapon_models.keys():
+		var model: Node3D = _weapon_models[weapon_id]
+		if is_instance_valid(model):
+			model.visible = weapon_id == current_weapon_id
+	var spec: Dictionary = WEAPON_MODELS.get_spec(current_weapon_id)
+	if muzzle != null:
+		muzzle.position = spec.get("muzzle", Vector3(0.0, 0.015, -0.545))
+	if laser_origin != null:
+		laser_origin.position = spec.get("laser_origin", Vector3(-0.045, 0.02, -0.36))
+	if flashlight != null:
+		flashlight.position = spec.get("flashlight", Vector3(0.04, 0.035, -0.37))
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +387,8 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	current_weapon_name = str(data.get("name", "Оружие"))
 	damage = float(data.get("damage", 25.0))
 	head_multiplier = float(data.get("head_multiplier", 2.0))
+	current_pellets = WEAPON_DATA.get_pellets(data)
+	current_spread_deg = float(data.get("spread_deg", 0.0))
 	fire_rate = float(data.get("fire_rate", 8.0))
 	magazine_size = int(data.get("magazine", 30))
 	reserve_ammo_start = int(data.get("reserve", 120))
@@ -357,6 +414,7 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 		else:
 			reserve_ammo = maxi(int(saved_state.get("reserve", reserve_ammo)), 0)
 		_chambered = bool(saved_state.get("chambered", _chambered))
+	_apply_weapon_visuals()
 	ammo_changed.emit(current_ammo, reserve_ammo)
 
 
@@ -715,33 +773,46 @@ func fire() -> bool:
 	last_shot_origin = origin
 	last_shot_direction = direction
 
-	var ray_end := origin + direction * max_range
-	var query := PhysicsRayQueryParameters3D.create(origin, ray_end)
+	# Дробь/очередь: одно направление для пуль, конус направлений для дробовика.
+	# Seed отправляется хосту, чтобы разброс дроби совпал на клиенте и сервере.
+	var shot_seed := randi()
+	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, current_weapon_id, shot_seed)
+
 	var exclude_rids: Array[RID] = [_player.get_rid()]
 	if _player.has_method("get_hitbox_rids"):
 		exclude_rids.append_array(_player.get_hitbox_rids())
-	query.exclude = exclude_rids
-	query.collide_with_areas = true
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 
-	var tracer_end := ray_end
-	if not hit.is_empty():
-		tracer_end = hit["position"]
-
-	# В сетевой игре урон применяет только хост (после валидации луча);
-	# клиент отправляет запрос хосту и получает очки через RPC.
+	# В сетевой игре урон применяет только хост (после валидации лучей);
+	# клиент отправляет запрос хосту и получает очки/урон через RPC.
 	var online = get_node_or_null("/root/Online")
 	var networked: bool = online != null and online.has_method("is_in_game") and online.is_in_game()
-	if networked:
-		online.submit_shot(origin, direction, tracer_end, current_weapon_id)
-	elif not hit.is_empty():
-		var collider := hit["collider"] as Object
-		if collider != null and collider.has_method("take_damage"):
-			var damaged: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
-			if damaged and collider.has_method("get_score_value"):
-				_player.report_target_hit(int(collider.call("get_score_value")))
+	var first_tracer_end := origin + direction * max_range
 
-	_spawn_tracer(origin, tracer_end)
+	for i in pellet_dirs.size():
+		var pellet_dir: Vector3 = pellet_dirs[i]
+		var ray_end := origin + pellet_dir * max_range
+		var query := PhysicsRayQueryParameters3D.create(origin, ray_end)
+		query.exclude = exclude_rids
+		query.collide_with_areas = true
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+
+		var tracer_end := ray_end
+		if not hit.is_empty():
+			tracer_end = hit["position"]
+		if i == 0:
+			first_tracer_end = tracer_end
+
+		if not networked and not hit.is_empty():
+			var collider := hit["collider"] as Object
+			if collider != null and collider.has_method("take_damage"):
+				var damaged: bool = bool(collider.call("take_damage", damage, hit["position"], hit["normal"]))
+				if damaged and collider.has_method("get_score_value"):
+					_player.report_target_hit(int(collider.call("get_score_value")))
+
+		_spawn_tracer(origin, tracer_end)
+
+	if networked:
+		online.submit_shot(origin, direction, first_tracer_end, current_weapon_id, shot_seed)
 	return true
 
 

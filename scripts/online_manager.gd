@@ -410,16 +410,17 @@ func on_game_scene_exit(scene: Node) -> void:
 
 ## Вызывается оружием игрока при каждом выстреле в сетевой игре.
 ## origin/direction — физический ствол (Muzzle Forward), end_point — для трассера,
-## weapon_id — идентификатор оружия из каталога (для урона в дезматче).
-func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
+## weapon_id — идентификатор оружия из каталога (для урона в дезматче),
+## shot_seed — seed разброса дроби (хост считает те же направления, что и клиент).
+func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
 	if not is_in_game():
 		return
 	var dir := direction.normalized()
 	if is_hosting:
-		_resolve_shot(local_peer_id, origin, dir, weapon_id)
+		_resolve_shot(local_peer_id, origin, dir, weapon_id, shot_seed)
 		_broadcast_shot_fx(local_peer_id, origin, end_point)
 	else:
-		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id)
+		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id, shot_seed)
 
 
 func _physics_process(delta: float) -> void:
@@ -774,13 +775,13 @@ func _apply_remote_player_state(peer_id: int, pos: Vector3, cam_yaw: float, aim_
 # ===========================================================================
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
+func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
 	if not is_hosting:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if _find_roster_entry(sender).is_empty():
 		return
-	_resolve_shot(sender, origin, direction.normalized(), weapon_id)
+	_resolve_shot(sender, origin, direction.normalized(), weapon_id, shot_seed)
 	_broadcast_shot_fx(sender, origin, end_point)
 
 
@@ -789,11 +790,12 @@ func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> 
 	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
 
 
-## Хост-авторитет: луч по физическому стволу.
-## В тире — урон мишени и очки; в дезматче — урон игроку по части тела с учётом множителя оружия.
-## Просит хост-авторитет применить выстрел.
+## Хост-авторитет: луч(и) по физическому стволу.
+## В тире — урон мишени и очки; в дезматче — урон игроку по части тела с учётом
+## множителя оружия. Для дробовика пускается несколько лучей (дробь) с тем же
+## разбросом, что и на клиенте (WEAPON_DATA.get_pellet_directions).
 ## В дезматче выстрелы мёртвого стрелка игнорируются.
-func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, weapon_id: String = "rifle") -> void:
+func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
 	var scene := _active_scene()
 	if scene == null:
 		return
@@ -824,33 +826,35 @@ func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, we
 		if shooter_avatar != null and is_instance_valid(shooter_avatar) and shooter_avatar.has_method("get_hitbox_rids"):
 			exclude_rids.append_array(shooter_avatar.get_hitbox_rids())
 
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * max_range)
-	query.exclude = exclude_rids
-	query.collide_with_areas = true
-	var hit: Dictionary = scene.get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return
-	var collider := hit["collider"] as Object
-	if collider == null:
-		return
+	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, weapon_id, shot_seed)
+	for pellet_dir in pellet_dirs:
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + pellet_dir * max_range)
+		query.exclude = exclude_rids
+		query.collide_with_areas = true
+		var hit: Dictionary = scene.get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var collider := hit["collider"] as Object
+		if collider == null:
+			continue
 
-	if current_mode == MODE_DEATHMATCH:
-		# Хитбокс части тела — Area3D с метаданными body_part и owner_peer_id.
-		if collider.has_meta("body_part"):
-			var victim_id := int(collider.get_meta("owner_peer_id", 0))
-			_dm_apply_hit(shooter_peer_id, victim_id, str(collider.get_meta("body_part")), weapon_id)
-		return
+		if current_mode == MODE_DEATHMATCH:
+			# Хитбокс части тела — Area3D с метаданными body_part и owner_peer_id.
+			if collider.has_meta("body_part"):
+				var victim_id := int(collider.get_meta("owner_peer_id", 0))
+				_dm_apply_hit(shooter_peer_id, victim_id, str(collider.get_meta("body_part")), weapon_id)
+			continue
 
-	# Режим тира: обычные мишени.
-	if not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
-		return
-	if bool(collider.get("network_replica")):
-		return
-	var applied: bool = bool(collider.call("take_damage", 25.0, hit["position"], hit["normal"]))
-	if not applied:
-		return
-	var points := int(collider.call("get_score_value"))
-	_award_points.rpc(shooter_peer_id, points)
+		# Режим тира: обычные мишени.
+		if not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
+			continue
+		if bool(collider.get("network_replica")):
+			continue
+		var applied: bool = bool(collider.call("take_damage", 25.0, hit["position"], hit["normal"]))
+		if not applied:
+			continue
+		var points := int(collider.call("get_score_value"))
+		_award_points.rpc(shooter_peer_id, points)
 
 
 @rpc("authority", "call_local", "reliable")

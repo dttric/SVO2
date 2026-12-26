@@ -390,6 +390,7 @@ func _update_hud() -> void:
 
 func _build_hud_state() -> Dictionary:
 	var hp := 100.0
+	var max_hp := 100.0
 	var parts: Dictionary = {"head": 0.0, "torso": 0.0, "arms": 0.0, "legs": 0.0}
 	var hit_slow := 0.0
 	var hit_slow_left := 0.0
@@ -398,6 +399,7 @@ func _build_hud_state() -> Dictionary:
 	if player != null and player.health != null:
 		var health = player.health
 		hp = float(health.hp)
+		max_hp = float(health.max_hp)
 		parts = health.part_damage
 		hit_slow = float(health.get_hit_slow())
 		hit_slow_left = float(health.general_slow_time_left)
@@ -411,6 +413,7 @@ func _build_hud_state() -> Dictionary:
 		"shop_open": _shop_open,
 		"online": _online_match,
 		"hp": hp,
+		"max_hp": max_hp,
 		"part_damage": parts,
 		"hit_slow": hit_slow,
 		"hit_slow_left": hit_slow_left,

@@ -38,6 +38,8 @@ const WEAPONS := {
 		"recoil_yaw": 0.16,
 		"recoil_back": 0.6,
 		"camera_recoil": 0.20,
+		"pellets": 1,
+		"spread_deg": 0.0,
 		"kill_reward": 300,
 		"description": "Стартовый пистолет. Точен в голову (×3).",
 	},
@@ -58,6 +60,8 @@ const WEAPONS := {
 		"recoil_yaw": 0.20,
 		"recoil_back": 0.65,
 		"camera_recoil": 0.22,
+		"pellets": 1,
+		"spread_deg": 0.0,
 		"kill_reward": 300,
 		"description": "Скорострельный, небольшой урон, дёшевый.",
 	},
@@ -67,7 +71,10 @@ const WEAPONS := {
 		"category": "ДРОБОВИКИ",
 		"slot": "primary",
 		"price": 1000,
-		"damage": 65.0,
+		# Дробь: 8 дробин по 12 урона (96 в корпус в упор) с разбросом 3.4°.
+		"damage": 12.0,
+		"pellets": 8,
+		"spread_deg": 3.4,
 		"head_multiplier": 1.5,
 		"fire_rate": 1.3,
 		"magazine": 6,
@@ -79,7 +86,7 @@ const WEAPONS := {
 		"recoil_back": 1.4,
 		"camera_recoil": 0.55,
 		"kill_reward": 600,
-		"description": "Огромный урон в упор, медленная перезарядка.",
+		"description": "Дробь 8×12 в упор, разброс, медленная перезарядка.",
 	},
 	"rifle": {
 		"id": "rifle",
@@ -98,6 +105,8 @@ const WEAPONS := {
 		"recoil_yaw": 0.22,
 		"recoil_back": 0.9,
 		"camera_recoil": 0.28,
+		"pellets": 1,
+		"spread_deg": 0.0,
 		"kill_reward": 300,
 		"description": "Универсальная штурмовая винтовка.",
 	},
@@ -118,6 +127,8 @@ const WEAPONS := {
 		"recoil_yaw": 0.4,
 		"recoil_back": 1.9,
 		"camera_recoil": 0.85,
+		"pellets": 1,
+		"spread_deg": 0.0,
 		"kill_reward": 300,
 		"description": "80 урона в корпус, 240 в голову — почти ваншот.",
 	},
@@ -158,7 +169,46 @@ static func get_part_title(part: String) -> String:
 			return "ТОРС"
 
 
+static func get_pellets(data: Dictionary) -> int:
+	return maxi(1, int(data.get("pellets", 1)))
+
+
+## Направления дробин/пуль для одного выстрела. Детерминированы по seed,
+## чтобы клиент и хост-авторитет считали одинаковый разброс дроби.
+static func get_pellet_directions(direction: Vector3, weapon_id: String, shot_seed: int) -> Array[Vector3]:
+	var dir := direction.normalized()
+	var result: Array[Vector3] = [dir]
+	var data := get_weapon(weapon_id)
+	var count := get_pellets(data)
+	if count <= 1:
+		return result
+	result.clear()
+	var spread := deg_to_rad(maxf(float(data.get("spread_deg", 0.0)), 0.0))
+	var up_ref := Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT
+	var right := dir.cross(up_ref).normalized()
+	var up := right.cross(dir).normalized()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = shot_seed
+	for i in count:
+		var angle := spread * sqrt(rng.randf())
+		var phi := rng.randf() * TAU
+		var tangent := right * cos(phi) + up * sin(phi)
+		result.append((dir * cos(angle) + tangent * sin(angle)).normalized())
+	return result
+
+
 static func format_stats(data: Dictionary) -> String:
+	var pellets := get_pellets(data)
+	if pellets > 1:
+		return "УРОН %d×%d (%d)  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с" % [
+			int(round(float(data.get("damage", 0.0)))),
+			pellets,
+			int(round(float(data.get("damage", 0.0)) * pellets)),
+			float(data.get("head_multiplier", 1.5)),
+			int(round(float(data.get("fire_rate", 1.0)))),
+			int(data.get("magazine", 0)),
+			float(data.get("reload_time", 2.0)),
+		]
 	return "УРОН %d  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с" % [
 		int(round(float(data.get("damage", 0.0)))),
 		float(data.get("head_multiplier", 1.5)),

@@ -13,6 +13,8 @@ const UIStyle = preload("res://scripts/ui_style.gd")
 const WeaponData = preload("res://scripts/weapon_data.gd")
 const DM_RULES = preload("res://scripts/deathmatch_rules.gd")
 const CROSSHAIR_SCRIPT = preload("res://scripts/crosshair.gd")
+const HP_INDICATOR = preload("res://scripts/hp_indicator.gd")
+const DEBUFF_CHIP = preload("res://scripts/debuff_chip.gd")
 
 @export var player_path: NodePath = ^"../Player"
 
@@ -21,9 +23,9 @@ var _title_label: Label
 var _match_label: Label
 var _scoreboard_label: Label
 var _killfeed_label: Label
-var _hp_label: Label
-var _parts_label: Label
-var _debuff_label: Label
+var _hp_widget: Control
+var _debuff_box: VBoxContainer
+var _debuff_chips: Dictionary = {}
 var _money_label: Label
 var _weapon_label: Label
 var _ammo_label: Label
@@ -56,6 +58,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_crosshair()
 	_build_hud()
+	_build_health_widget()
 	_build_shop()
 	_build_death_overlay()
 	_build_end_overlay()
@@ -79,6 +82,81 @@ func _build_crosshair() -> void:
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+## Здоровье в стиле референса: карточка с полосой HP и чистым силуэтом тела,
+## пришвартованная к левому нижнему углу. Дебаффы-пилюли — на якоре слева снизу
+## от карточки здоровья (дочерний контейнер карточки, растёт вниз от её низа).
+func _build_health_widget() -> void:
+	_hp_widget = HP_INDICATOR.new()
+	_hp_widget.name = "HealthWidget"
+	_hp_widget.anchor_left = 0.0
+	_hp_widget.anchor_top = 1.0
+	_hp_widget.anchor_right = 0.0
+	_hp_widget.anchor_bottom = 1.0
+	_hp_widget.offset_left = 24.0
+	_hp_widget.offset_top = -424.0
+	_hp_widget.offset_right = 24.0 + HP_INDICATOR.CARD_SIZE.x
+	_hp_widget.offset_bottom = -172.0
+	_hp_widget.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hp_widget)
+
+	_debuff_box = VBoxContainer.new()
+	_debuff_box.name = "DebuffBox"
+	_debuff_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_debuff_box.add_theme_constant_override("separation", 6)
+	_debuff_box.anchor_left = 0.0
+	_debuff_box.anchor_top = 1.0
+	_debuff_box.anchor_right = 0.0
+	_debuff_box.anchor_bottom = 1.0
+	_debuff_box.offset_left = 0.0
+	_debuff_box.offset_top = 8.0
+	_debuff_box.offset_right = 300.0
+	_debuff_box.offset_bottom = 8.0 + 110.0
+	_hp_widget.add_child(_debuff_box)
+
+	for kind in [DEBUFF_CHIP.Kind.HIT, DEBUFF_CHIP.Kind.RELOAD, DEBUFF_CHIP.Kind.SPEED]:
+		var chip = DEBUFF_CHIP.new()
+		chip.setup(kind, "")
+		chip.visible = false
+		_debuff_box.add_child(chip)
+		_debuff_chips[_chip_key(kind)] = chip
+
+
+func _chip_key(kind: int) -> String:
+	match kind:
+		DEBUFF_CHIP.Kind.HIT:
+			return "hit"
+		DEBUFF_CHIP.Kind.RELOAD:
+			return "reload"
+		_:
+			return "speed"
+
+
+func _update_debuff_chips(state: Dictionary) -> void:
+	var hit_slow := float(state.get("hit_slow", 0.0))
+	var hit_left := maxf(float(state.get("hit_slow_left", 0.0)), 0.0)
+	var leg_slow := float(state.get("leg_slow", 0.0))
+	var torso_slow := float(state.get("torso_slow", 0.0))
+
+	var hit_chip = _debuff_chips.get("hit")
+	if hit_chip != null:
+		hit_chip.visible = hit_slow > 0.0
+		if hit_slow > 0.0:
+			hit_chip.set_label("Удар −%d%% (%.1fс)" % [int(round(hit_slow * 100.0)), hit_left])
+
+	var reload_chip = _debuff_chips.get("reload")
+	if reload_chip != null:
+		reload_chip.visible = torso_slow > 0.0
+		if torso_slow > 0.0:
+			reload_chip.set_label("Перезарядка −%d%%" % int(round(torso_slow * 100.0)))
+
+	var speed_chip = _debuff_chips.get("speed")
+	if speed_chip != null:
+		speed_chip.visible = leg_slow > 0.0
+		if leg_slow > 0.0:
+			var total_slow := clampf(leg_slow + (hit_slow if hit_slow > 0.0 else 0.0), 0.0, 0.7)
+			speed_chip.set_label("Скорость −%d%% (итого −%d%%)" % [int(round(leg_slow * 100.0)), int(round(total_slow * 100.0))])
+
+
 func _build_hud() -> void:
 	_title_label = _make_label("SVO2 // ДЕЗМАТЧ", 22, UIStyle.COLOR_ACCENT, 8)
 	_title_label.position = Vector2(28, 22)
@@ -100,18 +178,6 @@ func _build_hud() -> void:
 	_killfeed_label.position = Vector2(900, 200)
 	_killfeed_label.size = Vector2(352, 140)
 	add_child(_killfeed_label)
-
-	_hp_label = _make_label("100 HP", 44, Color(0.9, 0.88, 0.8), 10)
-	_hp_label.position = Vector2(28, 560)
-	add_child(_hp_label)
-
-	_parts_label = _make_label("", 15, UIStyle.COLOR_TEXT, 6)
-	_parts_label.position = Vector2(28, 622)
-	add_child(_parts_label)
-
-	_debuff_label = _make_label("", 14, Color(0.9, 0.68, 0.4), 6)
-	_debuff_label.position = Vector2(28, 648)
-	add_child(_debuff_label)
 
 	_money_label = _make_label("$0", 26, Color(0.7, 0.9, 0.55), 8)
 	_money_label.position = Vector2(28, 92)
@@ -385,28 +451,13 @@ func set_scene_state(state: Dictionary) -> void:
 	var mode_name := "СЕТЕВОЙ ДЕЗМАТЧ" if bool(state.get("online", false)) else "ЛОКАЛЬНЫЙ ДЕЗМАТЧ"
 	_match_label.text = "%s · ДО %d УБИЙСТВ" % [mode_name, DM_RULES.KILL_LIMIT]
 
-	# HP и части тела.
+	# HP: виджет с полосой и чистым силуэтом тела + пилюли дебаффов.
 	var hp := float(state.get("hp", 100.0))
-	_hp_label.text = "%d HP" % int(ceil(hp))
-	_hp_label.modulate = Color(0.92, 0.32, 0.24) if hp <= 30.0 else Color(0.9, 0.88, 0.8)
+	var max_hp := float(state.get("max_hp", 100.0))
 	var parts: Dictionary = state.get("part_damage", {})
-	_parts_label.text = "ГОЛОВА %d%%   ТОРС %d%%   РУКИ %d%%   НОГИ %d%%" % [
-		int(round(100.0 * (1.0 - _fraction(parts, "head")))),
-		int(round(100.0 * (1.0 - _fraction(parts, "torso")))),
-		int(round(100.0 * (1.0 - _fraction(parts, "arms")))),
-		int(round(100.0 * (1.0 - _fraction(parts, "legs")))),
-	]
-	var debuffs: Array[String] = []
-	var hit_slow := float(state.get("hit_slow", 0.0))
-	if hit_slow > 0.0:
-		debuffs.append("ПОПАДАНИЕ: ХОД −%d%% (%.1f с)" % [int(round(hit_slow * 100.0)), float(state.get("hit_slow_left", 0.0))])
-	var leg_slow := float(state.get("leg_slow", 0.0))
-	if leg_slow > 0.0:
-		debuffs.append("НОГИ: ХОД −%d%%" % int(round(leg_slow * 100.0)))
-	var torso_slow := float(state.get("torso_slow", 0.0))
-	if torso_slow > 0.0:
-		debuffs.append("ТОРС: ПЕРЕЗАРЯДКА −%d%%" % int(round(torso_slow * 100.0)))
-	_debuff_label.text = "  ·  ".join(debuffs) if not debuffs.is_empty() else "ДЕБАФФОВ НЕТ"
+	if _hp_widget != null and _hp_widget.has_method("set_health"):
+		_hp_widget.set_health(hp, max_hp, parts)
+	_update_debuff_chips(state)
 
 	# Деньги, оружие, патроны.
 	_money_label.text = "$%d" % int(state.get("money", 0))
@@ -500,10 +551,6 @@ func _refresh_shop(state: Dictionary) -> void:
 	else:
 		_sell_btn.disabled = false
 		_sell_btn.text = "ПРОДАТЬ %s ($%d)" % [str(WeaponData.get_weapon(primary_id)["name"]), int(WeaponData.get_weapon(primary_id)["price"]) / 2]
-
-
-func _fraction(parts: Dictionary, key: String) -> float:
-	return clampf(float(parts.get(key, 0.0)) / DM_RULES.PART_DAMAGE_SCALE, 0.0, 1.0)
 
 
 func _format_scoreboard(state: Dictionary) -> String:
