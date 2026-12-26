@@ -2,6 +2,10 @@
 ; из Epic Developer Portal → ваш продукт → Product Settings / Clients.
 ; Также значения можно задать переменными окружения EOS_PRODUCT_ID, EOS_SANDBOX_ID,
 ; EOS_DEPLOYMENT_ID, EOS_CLIENT_ID, EOS_CLIENT_SECRET или в Project Settings → Eosg → Credentials.
+;
+; При экспорте плагин addons/eos_export автоматически шифрует eos.cfg в eos.dat
+; (AES-256-CBC + HMAC-SHA256, ключ генерируется заново на каждый экспорт) и кладёт
+; в PCK только зашифрованный eos.dat — открытый eos.cfg в сборку не попадает.
 
 [eos]
 

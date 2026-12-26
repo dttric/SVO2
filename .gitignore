@@ -4,6 +4,13 @@
 # EOS credentials (never commit real keys)
 /eos.cfg
 eos.cfg
+# Encrypted credentials injected into export build by addons/eos_export
+/eos.dat
+eos.dat
+/eos.enc
+eos.enc
+/eos.key
+eos.key
 # Discord Application ID config (local)
 /discord.cfg
 discord.cfg

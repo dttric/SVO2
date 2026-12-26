@@ -35,6 +35,7 @@ const EOS_API := preload("res://addons/epic-online-services-godot/eos.gd")
 const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
 const DM_RULES := preload("res://scripts/deathmatch_rules.gd")
 const DISCORD_PRESENCE_SCRIPT := preload("res://addons/discord_rich_presence/discord_rich_presence.gd")
+const EOS_SECRETS := preload("res://scripts/eos_secrets.gd")
 
 const MAX_PLAYERS := 4
 const EOS_BUCKET := "SVO2RANGE"
@@ -1106,20 +1107,48 @@ func _load_credentials() -> Dictionary:
 		result["product_name"] = str(ProjectSettings.get_setting("application/config/name", "SVO2"))
 	if result["product_version"] == "":
 		result["product_version"] = "0.1"
-	# Локальные файлы (не коммитятся): res://eos.cfg, затем user://eos.cfg.
-	for path in ["res://eos.cfg", "user://eos.cfg"]:
-		var cfg := ConfigFile.new()
-		if cfg.load(path) == OK:
-			for key in CRED_KEYS:
-				var value := str(cfg.get_value("eos", key, "")).strip_edges()
-				if value != "":
-					result[key] = value
+	# Локальные файлы (не коммитятся): res://eos.cfg (разработка) или
+	# зашифрованный res://eos.dat (экспортная сборка, см. addons/eos_export),
+	# затем пользовательские user://eos.cfg и user://eos.dat.
+	_merge_credentials_file(result, "res://eos.cfg")
+	_merge_encrypted_credentials(result, "res://eos.dat")
+	_merge_credentials_file(result, "user://eos.cfg")
+	_merge_encrypted_credentials(result, "user://eos.dat")
 	# Переменные окружения имеют наивысший приоритет.
 	for key in CRED_KEYS:
 		var env_value := OS.get_environment("EOS_" + key.to_upper()).strip_edges()
 		if env_value != "":
 			result[key] = env_value
 	return result
+
+
+func _merge_credentials_file(result: Dictionary, path: String) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(path) != OK:
+		return
+	for key in CRED_KEYS:
+		var value := str(cfg.get_value("eos", key, "")).strip_edges()
+		if value != "":
+			result[key] = value
+
+
+func _merge_encrypted_credentials(result: Dictionary, path: String) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return
+	var payload := file.get_buffer(file.get_length())
+	var text: String = EOS_SECRETS.decrypt_payload(payload)
+	if text == "":
+		return
+	var parsed: Dictionary = EOS_SECRETS.parse_credentials(text)
+	for key in CRED_KEYS:
+		var value := str(parsed.get(key, "")).strip_edges()
+		if value != "":
+			result[key] = value
 
 
 func _devtool_credential() -> String:

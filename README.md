@@ -155,6 +155,10 @@ godot --path . --eosg-transport=enet
 - **Счёт и HUD:** в тире `Online.scores` — авторитетная таблица; HUD (`scripts/hud.gd`) по сигналам `roster_changed`/`scores_changed` рисует в `NetLabel` список игроков с очками, а свой счёт получает через привычный сигнал `FPSPlayer.target_hit`. В дезматче HUD (`scripts/dm_hud.gd`) получает статистику из `dm_stats_changed`, а деньги/магазин/боезапас ведёт локально на основе подтверждённых хостовых событий (`dm_kill`, `dm_respawn`, `dm_damage`).
 - **Завершение сессии:** при выходе хоста/потере связи `HMultiplayer.ended` очищает состояние, `game_scene.gd` / `deathmatch_scene.gd` возвращают игрока в главное меню с уведомлением; при выходе через паузу сначала вызывается `Online.leave_session()` (`HMultiplayer.leave_async()`), чтобы корректно закрыть лобби.
 
+**Шифрование EOS-ключей при экспорте:** исходный `eos.cfg` в экспортную сборку не попадает. Включённый плагин `addons/eos_export` при каждой экспортной сборке (из редактора или через `--export-release`/`--export-debug`) шифрует `eos.cfg` (или `user://eos.cfg`) алгоритмом AES-256-CBC + HMAC-SHA256 со случайным ключом, сгенерированным на этот экспорт, и добавляет в PCK только бинарный `eos.dat` (ключ обфусцирован внутри него). В рантайме `Online._load_credentials()` расшифровывает `res://eos.dat` (см. `scripts/eos_secrets.gd`). В `.gitignore` и `exclude_filter` исходный `eos.cfg` защищён от случайного экспорта.
+
+> Встроенное PCK-шифрование Godot (`Encrypt PCK` / `Encrypt Directory` в Export → Encryption) требует собственных экспортных шаблонов, собранных с тем же `SCRIPT_AES256_ENCRYPTION_KEY`; с официальными шаблонами такая сборка не запускается («Can't open encrypted pack directory»). Поэтому в пресете оно отключено, а шифрование EOS-ключей делает плагин. Помните: `client_secret` в клиентской сборке в любом случае можно извлечь при целенаправленном реверсе — это защита от случайного слива/просмотра PCK; для полноценной защиты нужен бэкенд, которому клиент не передаёт `client_secret`.
+
 Ограничения текущей версии: синхронизация мишеней и валидация выстрелов только на хосте, без выделенного сервера и без предсказания движения (движение клиента авторитетно у него самого); клиентский `client_secret` в EOS — только для разработки, для продакшена храните его на сервере/в EOS-конфигурации.
 
 ## Меню и настройки
@@ -231,6 +235,8 @@ Player (CharacterBody3D, scripts/player.gd)
 
 - `project.godot` — главная сцена `scenes/main_menu.tscn`, autoload `Settings` и `Online`, автозагрузки EOSG (`EOSGRuntime`, `HPlatform`, `HAuth`, …, `HMultiplayer`), окно 1280×720, настройки `[eosg]`.
 - `addons/epic-online-services-godot/` — EOSG 3.1.0 (GDExtension + GDScript-обёртки, MIT).
+- `addons/eos_export/` — плагин экспорта: шифрует `eos.cfg` в `eos.dat` и подкладывает его в PCK.
+- `scripts/eos_secrets.gd` — AES-256-CBC + HMAC-SHA256 шифрование/расшифровка EOS-ключей для экспорта.
 - `eos.cfg.example` — шаблон ключей EOS (реальный `eos.cfg` в `.gitignore`).
 - `discord.cfg.example` — шаблон Application ID для Discord Rich Presence (реальный `discord.cfg` в `.gitignore`).
 - `addons/discord_rich_presence/` — Discord Rich Presence (чистый GDScript, MIT).
