@@ -6,8 +6,8 @@ extends Control
 ## на теле). Виджет закреплён в левом нижнем углу, дебаффы-пилюли — на якоре
 ## слева снизу под ним.
 
+const DEBUFFS := preload("res://scripts/debuff_data.gd")
 const CARD_SIZE := Vector2(176.0, 148.0)
-const PART_SCALE := 100.0
 const BODY_CX := 106.0
 const BODY_TOP := 14.0
 const BODY_SCALE := 0.56
@@ -48,7 +48,7 @@ func set_health(new_hp: float, new_max_hp: float, new_parts: Dictionary) -> void
 
 
 func _part_value(parts: Dictionary, key: String) -> float:
-	return clampf(float(parts.get(key, 0.0)), 0.0, PART_SCALE)
+	return clampf(float(parts.get(key, 0.0)), 0.0, DEBUFFS.part_damage_scale())
 
 
 func _draw() -> void:
@@ -178,7 +178,7 @@ func _mirror_points(points: PackedVector2Array) -> PackedVector2Array:
 func _draw_marker(pos: Vector2, damage: float) -> void:
 	draw_circle(pos + Vector2(0.0, 0.8), 4.4, Color(0.0, 0.0, 0.0, 0.45))
 	draw_circle(pos, 3.7, Color(0.94, 0.97, 1.0, 0.98))
-	var frac := clampf(damage / PART_SCALE, 0.0, 1.0)
+	var frac := clampf(damage / DEBUFFS.part_damage_scale(), 0.0, 1.0)
 	var inner := Color(0.11, 0.14, 0.18, 1.0)
 	if frac > 0.0:
 		var warm := Color(1.0, 0.80, 0.36, 1.0).lerp(Color(1.0, 0.32, 0.26, 1.0), clampf(frac * 1.1, 0.0, 1.0))

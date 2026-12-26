@@ -9,6 +9,7 @@ extends CanvasLayer
 @onready var _score_label: Label = $ScoreLabel
 @onready var _mode_label: Label = $ModeLabel
 @onready var _ammo_label: Label = get_node_or_null("AmmoLabel")
+@onready var _weapon_label: Label = get_node_or_null("WeaponLabel")
 @onready var _net_label: Label = get_node_or_null("NetLabel")
 @onready var _crosshair: Control = $Crosshair
 
@@ -39,6 +40,8 @@ func _ready() -> void:
 				weapon.reload_finished.connect(_on_reload_finished)
 			_weapon_reloading = bool(weapon.get("is_reloading"))
 			_on_ammo_changed(int(weapon.get("current_ammo")), int(weapon.get("reserve_ammo")))
+			if _weapon_label != null:
+				_weapon_label.text = str(weapon.get("current_weapon_name"))
 	_score_label.text = _format_score()
 
 	_online = get_node_or_null("/root/Online")
@@ -54,6 +57,12 @@ func _ready() -> void:
 
 func _on_network_event(_arg = null) -> void:
 	_refresh_network()
+
+
+## Название текущего оружия (обновляется при свободном выборе в тире).
+func set_weapon_name(text: String) -> void:
+	if _weapon_label != null:
+		_weapon_label.text = text
 
 
 # --- Патроны и перезарядка ---

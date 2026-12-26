@@ -26,7 +26,7 @@ signal aim_mode_changed(mode: int)
 
 @export_group("Движение")
 @export var walk_speed: float = 5.0
-@export var sprint_speed: float = 8.0
+@export var sprint_speed: float = 7.2
 ## Ускорение разгона на земле, м/с² (плавный старт, не мгновенный).
 @export var ground_acceleration: float = 18.0
 ## Замедление/торможение на земле, м/с².
@@ -172,14 +172,12 @@ func _apply_look_input(relative: Vector2) -> void:
 	aim_pitch = clampf(aim_pitch - relative.y * sensitivity, deg_to_rad(min_pitch_degrees), deg_to_rad(max_pitch_degrees))
 
 
-## Free-Aim / Deadzone.
+## Free-Aim / Deadzone с резкой наводкой (без плавного догона камеры).
 ## Пока разница между aim и cam внутри мёртвой зоны — камера неподвижна.
-## Как только оружие выходит за границу, цель камеры ставится на границу
-## (aim - deadzone) и камера плавно догоняет её (экспоненциальный сглаживатель).
-func _update_free_aim_camera(delta: float) -> void:
+## Как только оружие выходит за границу, камера мгновенно встаёт на границу
+## (aim - deadzone), без экспоненциального сглаживания.
+func _update_free_aim_camera(_delta: float) -> void:
 	var dz: Vector2 = weapon.get_deadzone_radians()
-	var follow_speed: float = weapon.get_camera_follow_speed()
-	var follow := 1.0 - exp(-follow_speed * delta)
 
 	# --- Yaw ---
 	var target_cam_yaw := cam_yaw
@@ -188,7 +186,7 @@ func _update_free_aim_camera(delta: float) -> void:
 		target_cam_yaw = aim_yaw - dz.x
 	elif yaw_offset < -dz.x:
 		target_cam_yaw = aim_yaw + dz.x
-	cam_yaw = wrapf(lerp_angle(cam_yaw, target_cam_yaw, follow), -PI, PI)
+	cam_yaw = wrapf(target_cam_yaw, -PI, PI)
 
 	# --- Pitch ---
 	var max_pitch := deg_to_rad(max_pitch_degrees)
@@ -199,7 +197,7 @@ func _update_free_aim_camera(delta: float) -> void:
 		target_cam_pitch = aim_pitch - dz.y
 	elif pitch_offset < -dz.y:
 		target_cam_pitch = aim_pitch + dz.y
-	cam_pitch = clampf(lerpf(cam_pitch, target_cam_pitch, follow), min_pitch, max_pitch)
+	cam_pitch = clampf(target_cam_pitch, min_pitch, max_pitch)
 
 
 # ---------------------------------------------------------------------------
@@ -392,10 +390,14 @@ func _handle_movement(delta: float) -> void:
 		and not aiming
 	)
 
+	# Единый множитель замедления (дебаффы от попаданий/ног) действует и на
+	# спринт, и на ходьбу, и на воздух — спринт не игнорирует замедление.
+	var slow_mult := get_move_speed_multiplier()
+
 	# Единый лимит горизонтальной скорости (анти-бхоп и присед).
 	var speed_limit := sprint_speed if is_sprinting else walk_speed
 	speed_limit *= lerpf(1.0, crouch_speed_multiplier, crouch_blend)
-	speed_limit *= get_move_speed_multiplier()
+	speed_limit *= slow_mult
 	_current_max_speed = speed_limit
 
 	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)
@@ -410,10 +412,11 @@ func _handle_movement(delta: float) -> void:
 		if horizontal_velocity.length() > speed_limit:
 			horizontal_velocity = horizontal_velocity.normalized() * speed_limit
 	else:
-		# Воздух: слабый контроль, без разгона выше лимита бега.
-		var air_cap := sprint_speed * lerpf(1.0, crouch_speed_multiplier, crouch_blend)
+		# Воздух: слабый контроль, без разгона выше лимита бега, с учётом замедления.
+		var air_cap := sprint_speed * lerpf(1.0, crouch_speed_multiplier, crouch_blend) * slow_mult
+		var air_walk := walk_speed * slow_mult
 		if direction != Vector3.ZERO:
-			var desired_speed := minf(maxf(horizontal_velocity.length(), walk_speed), air_cap)
+			var desired_speed := minf(maxf(horizontal_velocity.length(), air_walk), air_cap)
 			horizontal_velocity = horizontal_velocity.move_toward(direction * desired_speed, air_acceleration * delta)
 		if horizontal_velocity.length() > air_cap:
 			horizontal_velocity = horizontal_velocity.normalized() * air_cap

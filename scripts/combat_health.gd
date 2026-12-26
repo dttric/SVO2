@@ -1,16 +1,10 @@
 extends Node
 
-## Здоровье бойца в дезматче + дебаффы по частям тела (схема из ТЗ).
-##
-##  - Общее HP (100). Урон по части тела умножается на модификатор:
-##      голова ×1.5–3 (задаётся оружием), торс ×1.0, руки ×0.7, ноги ×0.5.
-##  - Каждый инстанс урона даёт фиксированное замедление передвижения 10%
-##    на 0.5 секунды.
-##  - Урон по ногам добавляет замедление передвижения 10–30% в зависимости
-##    от накопленного урона (складывается с общим замедлением).
-##  - Урон по торсу даёт замедление перезарядки 10–40% в зависимости от урона.
+## Здоровье бойца в дезматче + дебаффы по частям тела.
+## Все численные параметры (замедления, длительности, множители частей тела)
+## берутся из res://data/debuffs.json (scripts/debuff_data.gd).
 
-const DM_RULES := preload("res://scripts/deathmatch_rules.gd")
+const DEBUFFS := preload("res://scripts/debuff_data.gd")
 
 signal health_changed(hp: float, max_hp: float)
 signal parts_changed(part_damage: Dictionary, general_slow_left: float)
@@ -33,9 +27,9 @@ func apply_damage(part: String, final_damage: float, new_hp: float) -> void:
 	hp = clampf(new_hp, 0.0, max_hp)
 	alive = hp > 0.0
 	var key := _normalize_part(part)
-	part_damage[key] = minf(float(part_damage.get(key, 0.0)) + maxf(final_damage, 0.0), DM_RULES.PART_DAMAGE_SCALE)
-	# Общее замедление 10% на 0.5 с за каждый инстанс урона (обновляет таймер).
-	general_slow_time_left = DM_RULES.HIT_SLOW_DURATION
+	part_damage[key] = minf(float(part_damage.get(key, 0.0)) + maxf(final_damage, 0.0), DEBUFFS.part_damage_scale())
+	# Общее замедление за каждый инстанс урона (обновляет таймер).
+	general_slow_time_left = DEBUFFS.hit_slow_duration()
 	health_changed.emit(hp, max_hp)
 	parts_changed.emit(part_damage.duplicate(), general_slow_time_left)
 
@@ -59,26 +53,26 @@ func _normalize_part(part: String) -> String:
 
 ## Доля накопленного урона по части тела (0..1).
 func get_part_fraction(part: String) -> float:
-	return clampf(float(part_damage.get(_normalize_part(part), 0.0)) / DM_RULES.PART_DAMAGE_SCALE, 0.0, 1.0)
+	return clampf(float(part_damage.get(_normalize_part(part), 0.0)) / DEBUFFS.part_damage_scale(), 0.0, 1.0)
 
 
-## Общее замедление от последнего попадания: 10% пока активен таймер 0.5 с.
+## Общее замедление от последнего попадания.
 func get_hit_slow() -> float:
-	return DM_RULES.HIT_SLOW if general_slow_time_left > 0.0 else 0.0
+	return DEBUFFS.hit_slow() if general_slow_time_left > 0.0 else 0.0
 
 
-## Замедление от урона по ногам: 10–30% (0, если ноги не повреждены).
+## Замедление от урона по ногам (0, если ноги не повреждены).
 func get_leg_slow() -> float:
 	if float(part_damage.get("legs", 0.0)) <= 0.0:
 		return 0.0
-	return lerpf(DM_RULES.LEG_SLOW_MIN, DM_RULES.LEG_SLOW_MAX, get_part_fraction("legs"))
+	return lerpf(DEBUFFS.leg_slow_min(), DEBUFFS.leg_slow_max(), get_part_fraction("legs"))
 
 
-## Замедление перезарядки от урона по торсу: 10–40% (0, если торс не повреждён).
+## Замедление перезарядки от урона по торсу (0, если торс не повреждён).
 func get_torso_reload_slow() -> float:
 	if float(part_damage.get("torso", 0.0)) <= 0.0:
 		return 0.0
-	return lerpf(DM_RULES.TORSO_RELOAD_MIN, DM_RULES.TORSO_RELOAD_MAX, get_part_fraction("torso"))
+	return lerpf(DEBUFFS.torso_reload_min(), DEBUFFS.torso_reload_max(), get_part_fraction("torso"))
 
 
 ## Итоговый множитель скорости передвижения: общее замедление + ноги (складываются).
@@ -87,6 +81,6 @@ func get_move_speed_multiplier() -> float:
 	return clampf(1.0 - total_slow, 0.3, 1.0)
 
 
-## Множитель скорости перезарядки (1.0 — без штрафа, 0.6–0.9 при уроне по торсу).
+## Множитель скорости перезарядки (1.0 — без штрафа).
 func get_reload_speed_multiplier() -> float:
 	return clampf(1.0 - get_torso_reload_slow(), 0.4, 1.0)

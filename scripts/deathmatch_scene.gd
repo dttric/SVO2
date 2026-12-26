@@ -28,7 +28,7 @@ var _match_ended: bool = false
 var _winner_id: int = -1
 var _money: int = DM_RULES.START_MONEY
 var _buy_time_left: float = DM_RULES.BUY_TIME
-var _loadout: Dictionary = {"primary": "", "secondary": "pistol"}
+var _loadout: Dictionary = {"primary": "", "secondary": "pistol", "third": ""}
 var _current_slot: String = "secondary"
 var _slot_states: Dictionary = {}
 var _shop_open: bool = false
@@ -61,6 +61,8 @@ func _ready() -> void:
 			_online.session_ended.connect(_on_session_ended)
 		if _online.has_method("set_solo_activity") and not _online_match:
 			_online.set_solo_activity("Дезматч")
+		if _online.has_method("set_local_dm_score"):
+			_online.set_local_dm_score(0, 0)
 
 	if hud != null:
 		hud.buy_requested.connect(_on_buy_requested)
@@ -75,7 +77,7 @@ func _ready() -> void:
 		if player.weapon != null:
 			player.weapon.apply_weapon_data(WEAPON_DATA.get_weapon("pistol"), false)
 	_current_slot = "secondary"
-	_loadout = {"primary": "", "secondary": "pistol"}
+	_loadout = {"primary": "", "secondary": "pistol", "third": ""}
 	_slot_states.clear()
 
 	# Ростер и статистика (могли прийти до готовности сцены).
@@ -120,6 +122,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if _online != null:
+		if _online.has_method("set_local_dm_score"):
+			_online.set_local_dm_score(0, 0)
 		if _online.has_method("set_solo_activity"):
 			_online.set_solo_activity("")
 		if _online.has_method("on_game_scene_exit"):
@@ -148,6 +152,9 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("slot_secondary"):
 		if _alive and not _shop_open and not _match_ended:
 			_equip_slot("secondary")
+	elif event.is_action_pressed("slot_third"):
+		if _alive and not _shop_open and not _match_ended:
+			_equip_slot("third")
 
 
 func _process(delta: float) -> void:
@@ -211,36 +218,72 @@ func _can_buy() -> bool:
 	return _alive and not _match_ended and _buy_time_left > 0.0 and _in_buy_zone()
 
 
+func _slot_has_weapon(weapon_id: String) -> bool:
+	for slot in ["primary", "secondary", "third"]:
+		if str(_loadout.get(slot, "")) == weapon_id:
+			return true
+	return false
+
+
 func _on_buy_requested(weapon_id: String) -> void:
 	if not WEAPON_DATA.has_weapon(weapon_id) or not _can_buy():
 		return
 	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
-	var slot := str(data.get("slot", "primary"))
-	if slot == "secondary":
-		# Стартовый пистолет уже есть; покупать его повторно не нужно.
+	var natural_slot := str(data.get("slot", "primary"))
+	if natural_slot == "secondary":
+		# Стартовый пистолет уже есть в слоте 2; покупать его повторно не нужно.
 		return
-	if str(_loadout.get(slot, "")) == weapon_id:
+	if _slot_has_weapon(weapon_id):
 		return
 	var price := int(data.get("price", 0))
 	if _money < price:
 		return
+	# 3 слота: 1 (primary) и 3 (third) — под основное оружие, 2 (secondary) — пистолет.
+	# Первое купленное основное идёт в слот 1, второе — в слот 3; если оба заняты
+	# другим оружием, покупка заменяет текущий активный слот (или слот 1).
+	var target_slot := "primary"
+	if str(_loadout.get("primary", "")) == "":
+		target_slot = "primary"
+	elif str(_loadout.get("third", "")) == "":
+		target_slot = "third"
+	elif _current_slot == "primary" or _current_slot == "third":
+		target_slot = _current_slot
 	_money -= price
-	_loadout[slot] = weapon_id
-	_slot_states.erase(slot)
-	_equip_slot(slot)
+	_loadout[target_slot] = weapon_id
+	_slot_states.erase(target_slot)
+	if target_slot == _current_slot:
+		_equip_slot(target_slot, true)
+	else:
+		_equip_slot(target_slot)
+
+
+## Слот, который можно продать сейчас: активный (если это не пистолет),
+## иначе первый попавшийся основной слот.
+func _sell_slot() -> String:
+	if _current_slot != "secondary" and str(_loadout.get(_current_slot, "")) != "":
+		return _current_slot
+	if str(_loadout.get("primary", "")) != "":
+		return "primary"
+	if str(_loadout.get("third", "")) != "":
+		return "third"
+	return ""
 
 
 func _on_sell_requested() -> void:
 	if not _can_buy():
 		return
-	var primary := str(_loadout.get("primary", ""))
-	if primary == "":
+	var slot := _sell_slot()
+	if slot == "":
 		return
-	var refund := int(WEAPON_DATA.get_weapon(primary).get("price", 0)) / 2
-	_money += refund
-	_loadout["primary"] = ""
-	_slot_states.erase("primary")
-	if _current_slot == "primary":
+	var weapon_id := str(_loadout.get(slot, ""))
+	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
+	var price := int(data.get("price", 0))
+	if price <= 0:
+		return
+	_money += price / 2
+	_loadout[slot] = ""
+	_slot_states.erase(slot)
+	if _current_slot == slot:
 		_equip_slot("secondary")
 
 
@@ -383,9 +426,17 @@ func _leave_to_menu() -> void:
 # ---------------------------------------------------------------------------
 
 func _update_hud() -> void:
+	_sync_discord_dm_score()
 	if hud == null:
 		return
 	hud.set_scene_state(_build_hud_state())
+
+
+func _sync_discord_dm_score() -> void:
+	if _online == null or not _online.has_method("set_local_dm_score"):
+		return
+	var st: Dictionary = _stats.get(_local_id, {})
+	_online.set_local_dm_score(int(st.get("kills", 0)), int(st.get("deaths", 0)))
 
 
 func _build_hud_state() -> Dictionary:
@@ -434,6 +485,7 @@ func _build_hud_state() -> Dictionary:
 		"buy_time_left": _buy_time_left,
 		"in_buy_zone": _in_buy_zone(),
 		"loadout": _loadout.duplicate(true),
+		"current_slot": _current_slot,
 	}
 
 

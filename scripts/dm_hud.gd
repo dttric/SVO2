@@ -197,7 +197,7 @@ func _build_hud() -> void:
 	_ammo_label.size = Vector2(392, 40)
 	add_child(_ammo_label)
 
-	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — магазин   1/2 — оружие   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
+	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — магазин   1/2/3 — оружие   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
 	_hint_label.position = Vector2(28, 690)
 	_hint_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_hint_label.position = Vector2(24, -30)
@@ -261,7 +261,7 @@ func _build_shop() -> void:
 	box.add_child(sep)
 
 	var current_category := ""
-	for weapon_id in WeaponData.ORDER:
+	for weapon_id in WeaponData.get_order():
 		var data: Dictionary = WeaponData.get_weapon(weapon_id)
 		if str(data["category"]) != current_category:
 			current_category = str(data["category"])
@@ -517,19 +517,22 @@ func _refresh_shop(state: Dictionary) -> void:
 		_shop_status_label.text = ""
 	var primary_id := str(loadout.get("primary", ""))
 	var secondary_id := str(loadout.get("secondary", "pistol"))
+	var third_id := str(loadout.get("third", ""))
 	var primary_name := "—" if primary_id == "" else str(WeaponData.get_weapon(primary_id)["name"])
 	var secondary_name := str(WeaponData.get_weapon(secondary_id)["name"])
-	_shop_slots_label.text = "СЕЙЧАС: %s  ·  СЛОТ 1: %s  ·  СЛОТ 2: %s" % [
+	var third_name := "—" if third_id == "" else str(WeaponData.get_weapon(third_id)["name"])
+	_shop_slots_label.text = "СЕЙЧАС: %s  ·  1: %s  ·  2: %s  ·  3: %s" % [
 		WeaponData.get_weapon(current_id)["name"],
 		primary_name,
 		secondary_name,
+		third_name,
 	]
-	for weapon_id in WeaponData.ORDER:
+	var both_primary_full := primary_id != "" and third_id != ""
+	for weapon_id in WeaponData.get_order():
 		var data: Dictionary = WeaponData.get_weapon(weapon_id)
 		var btn: Button = _buy_buttons[weapon_id]
 		var price := int(data["price"])
-		var slot := str(data["slot"])
-		var already := str(loadout.get(slot, "")) == weapon_id
+		var already := weapon_id == "pistol" or primary_id == weapon_id or third_id == weapon_id
 		var affordable := money >= price
 		if weapon_id == "pistol":
 			btn.text = "СТАРТОВОЕ"
@@ -544,13 +547,24 @@ func _refresh_shop(state: Dictionary) -> void:
 			btn.text = "НЕ ХВАТАЕТ $%d" % (price - money)
 			btn.disabled = true
 		else:
-			btn.text = "КУПИТЬ"
+			btn.text = "ЗАМЕНИТЬ" if both_primary_full else "КУПИТЬ"
 			btn.disabled = false
-	if primary_id == "" or not can_buy:
+	var current_slot := str(state.get("current_slot", "secondary"))
+	var sell_slot := ""
+	if current_slot != "secondary" and str(loadout.get(current_slot, "")) != "":
+		sell_slot = current_slot
+	elif primary_id != "":
+		sell_slot = "primary"
+	elif third_id != "":
+		sell_slot = "third"
+	if sell_slot == "" or not can_buy:
 		_sell_btn.disabled = true
+		_sell_btn.text = "ПРОДАТЬ ТЕКУЩЕЕ (50%)"
 	else:
-		_sell_btn.disabled = false
-		_sell_btn.text = "ПРОДАТЬ %s ($%d)" % [str(WeaponData.get_weapon(primary_id)["name"]), int(WeaponData.get_weapon(primary_id)["price"]) / 2]
+		var sell_id := str(loadout.get(sell_slot, ""))
+		var sell_data: Dictionary = WeaponData.get_weapon(sell_id)
+		_sell_btn.disabled = int(sell_data["price"]) <= 0
+		_sell_btn.text = "ПРОДАТЬ %s ($%d)" % [str(sell_data["name"]), int(sell_data["price"]) / 2]
 
 
 func _format_scoreboard(state: Dictionary) -> String:

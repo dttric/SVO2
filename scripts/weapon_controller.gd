@@ -60,23 +60,24 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 ## Скорость, с которой камера догоняет оружие, 1/с.
 @export var camera_follow_speed_hip: float = 12.0
 @export var camera_follow_speed_ads: float = 24.0
-@export var ads_in_speed: float = 14.0
-@export var ads_out_speed: float = 11.0
+@export var ads_in_speed: float = 18.0
+@export var ads_out_speed: float = 15.0
 ## Насколько в ADS оружие выравнивается по линии камеры (1 — полностью).
 @export var ads_classic_align: float = 1.0
 @export var ads_canted_align: float = 0.35
 
 @export_group("Sway / инерция")
-@export var sway_stiffness: float = 140.0
+## Жёстче и быстрее: наводка должна быть резкой, без заметного отставания оружия.
+@export var sway_stiffness: float = 380.0
 ## Коэффициент демпфирования: 1 — критическое, <1 — лёгкий overshoot.
-@export var sway_damping_ratio: float = 0.42
-@export var sway_yaw_per_px_s: float = 0.000045
-@export var sway_pitch_per_px_s: float = 0.000035
-@export var sway_roll_per_px_s: float = 0.00003
-@export var sway_max_angle_deg: float = 6.0
-@export var sway_pos_x_per_px_s: float = 0.000012
-@export var sway_pos_y_per_px_s: float = 0.000009
-@export var sway_max_pos: float = 0.035
+@export var sway_damping_ratio: float = 0.62
+@export var sway_yaw_per_px_s: float = 0.000022
+@export var sway_pitch_per_px_s: float = 0.000018
+@export var sway_roll_per_px_s: float = 0.000014
+@export var sway_max_angle_deg: float = 3.5
+@export var sway_pos_x_per_px_s: float = 0.000006
+@export var sway_pos_y_per_px_s: float = 0.0000045
+@export var sway_max_pos: float = 0.02
 @export var ads_sway_multiplier: float = 0.3
 @export var breathing_angle_deg: float = 0.15
 @export var breathing_pos: float = 0.0012
@@ -159,6 +160,9 @@ var current_weapon_name: String = "Винтовка АК"
 var head_multiplier: float = 2.5
 var current_pellets: int = 1
 var current_spread_deg: float = 0.0
+var current_hip_spread: float = 0.0
+var current_move_spread: float = 0.0
+var current_air_spread: float = 0.0
 var _weapon_models: Dictionary = {}
 var _model_root: Node3D
 
@@ -257,7 +261,7 @@ func _init_weapon_models() -> void:
 	_model_root = Node3D.new()
 	_model_root.name = "WeaponModels"
 	add_child(_model_root)
-	for weapon_id in WEAPON_DATA.ORDER:
+	for weapon_id in WEAPON_DATA.get_order():
 		var model: Node3D = WEAPON_MODELS.build(weapon_id)
 		_model_root.add_child(model)
 		_weapon_models[weapon_id] = model
@@ -389,6 +393,9 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	head_multiplier = float(data.get("head_multiplier", 2.0))
 	current_pellets = WEAPON_DATA.get_pellets(data)
 	current_spread_deg = float(data.get("spread_deg", 0.0))
+	current_hip_spread = float(data.get("hip_spread_deg", 0.0))
+	current_move_spread = float(data.get("move_spread_deg", 0.0))
+	current_air_spread = float(data.get("air_spread_deg", 0.0))
 	fire_rate = float(data.get("fire_rate", 8.0))
 	magazine_size = int(data.get("magazine", 30))
 	reserve_ammo_start = int(data.get("reserve", 120))
@@ -774,9 +781,10 @@ func fire() -> bool:
 	last_shot_direction = direction
 
 	# Дробь/очередь: одно направление для пуль, конус направлений для дробовика.
-	# Seed отправляется хосту, чтобы разброс дроби совпал на клиенте и сервере.
+	# Seed отправляется хосту, чтобы разброс дроби/от бедра совпал на клиенте и сервере.
 	var shot_seed := randi()
-	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, current_weapon_id, shot_seed)
+	var spread_bonus := _get_current_spread_bonus()
+	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, current_weapon_id, shot_seed, spread_bonus)
 
 	var exclude_rids: Array[RID] = [_player.get_rid()]
 	if _player.has_method("get_hitbox_rids"):
@@ -812,8 +820,24 @@ func fire() -> bool:
 		_spawn_tracer(origin, tracer_end)
 
 	if networked:
-		online.submit_shot(origin, direction, first_tracer_end, current_weapon_id, shot_seed)
+		online.submit_shot(origin, direction, first_tracer_end, current_weapon_id, shot_seed, spread_bonus)
 	return true
+
+
+## Дополнительный разброс от бедра (градусы): чем меньше ADS и чем быстрее
+## движение/в воздухе, тем сложнее попасть. В полном ADS бонус = 0.
+func _get_current_spread_bonus() -> float:
+	var hip_factor := clampf(1.0 - ads_blend, 0.0, 1.0)
+	if hip_factor <= 0.001:
+		return 0.0
+	var bonus := current_hip_spread
+	if _player != null:
+		var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+		var walk := maxf(float(_player.walk_speed), 0.01)
+		bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
+		if not _player.is_on_floor():
+			bonus += current_air_spread
+	return maxf(bonus * hip_factor, 0.0)
 
 
 func _show_muzzle_flash() -> void:

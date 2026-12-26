@@ -98,6 +98,26 @@ var _discord_app_id: String = ""
 var _presence_started_at: int = 0
 var _last_discord_activity: Dictionary = {}
 var _solo_activity: String = ""
+var _presence_phrase_index: int = 0
+var _presence_phrase_timer: float = 0.0
+var _range_score: int = 0
+var _local_dm_kills: int = 0
+var _local_dm_deaths: int = 0
+
+const DISCORD_PHRASE_ROTATE_SECONDS := 25.0
+const DISCORD_MENU_PHRASES: Array[String] = [
+	"Выбирает режим",
+	"Разминается перед матчем",
+	"Скучает по стрельбе",
+	"Настраивает прицел",
+]
+const DISCORD_RANGE_PHRASES: Array[String] = [
+	"Учится стрелять",
+	"Не нашёл AimLabs",
+	"Тренирует прицел",
+	"Стреляет по мишеням",
+	"Осваивает тир",
+]
 
 
 func _ready() -> void:
@@ -406,22 +426,26 @@ func on_game_scene_exit(scene: Node) -> void:
 	_avatars.clear()
 	_avatars_root = null
 	_local_spawn_applied = false
+	_range_score = 0
+	_local_dm_kills = 0
+	_local_dm_deaths = 0
 	_update_discord_presence()
 
 
 ## Вызывается оружием игрока при каждом выстреле в сетевой игре.
 ## origin/direction — физический ствол (Muzzle Forward), end_point — для трассера,
 ## weapon_id — идентификатор оружия из каталога (для урона в дезматче),
-## shot_seed — seed разброса дроби (хост считает те же направления, что и клиент).
-func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
+## shot_seed — seed разброса дроби/от бедра (хост считает те же направления),
+## spread_bonus_deg — добавка к конусу разброса (штраф за стрельбу от бедра).
+func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0, spread_bonus_deg: float = 0.0) -> void:
 	if not is_in_game():
 		return
 	var dir := direction.normalized()
 	if is_hosting:
-		_resolve_shot(local_peer_id, origin, dir, weapon_id, shot_seed)
+		_resolve_shot(local_peer_id, origin, dir, weapon_id, shot_seed, spread_bonus_deg)
 		_broadcast_shot_fx(local_peer_id, origin, end_point)
 	else:
-		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id, shot_seed)
+		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id, shot_seed, spread_bonus_deg)
 
 
 func _physics_process(delta: float) -> void:
@@ -776,13 +800,13 @@ func _apply_remote_player_state(peer_id: int, pos: Vector3, cam_yaw: float, aim_
 # ===========================================================================
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
+func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon_id: String = "rifle", shot_seed: int = 0, spread_bonus_deg: float = 0.0) -> void:
 	if not is_hosting:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if _find_roster_entry(sender).is_empty():
 		return
-	_resolve_shot(sender, origin, direction.normalized(), weapon_id, shot_seed)
+	_resolve_shot(sender, origin, direction.normalized(), weapon_id, shot_seed, spread_bonus_deg)
 	_broadcast_shot_fx(sender, origin, end_point)
 
 
@@ -796,7 +820,7 @@ func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> 
 ## множителя оружия. Для дробовика пускается несколько лучей (дробь) с тем же
 ## разбросом, что и на клиенте (WEAPON_DATA.get_pellet_directions).
 ## В дезматче выстрелы мёртвого стрелка игнорируются.
-func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, weapon_id: String = "rifle", shot_seed: int = 0) -> void:
+func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, weapon_id: String = "rifle", shot_seed: int = 0, spread_bonus_deg: float = 0.0) -> void:
 	var scene := _active_scene()
 	if scene == null:
 		return
@@ -827,7 +851,7 @@ func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, we
 		if shooter_avatar != null and is_instance_valid(shooter_avatar) and shooter_avatar.has_method("get_hitbox_rids"):
 			exclude_rids.append_array(shooter_avatar.get_hitbox_rids())
 
-	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, weapon_id, shot_seed)
+	var pellet_dirs: Array[Vector3] = WEAPON_DATA.get_pellet_directions(direction, weapon_id, shot_seed, spread_bonus_deg)
 	for pellet_dir in pellet_dirs:
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + pellet_dir * max_range)
 		query.exclude = exclude_rids
@@ -846,12 +870,14 @@ func _resolve_shot(shooter_peer_id: int, origin: Vector3, direction: Vector3, we
 				_dm_apply_hit(shooter_peer_id, victim_id, str(collider.get_meta("body_part")), weapon_id)
 			continue
 
-		# Режим тира: обычные мишени.
+		# Режим тира: обычные мишени. Урон — как у оружия, из которого стреляли
+		# (у дробовика несколько лучей — по дробине на луч).
 		if not collider.has_method("take_damage") or not collider.has_method("get_score_value"):
 			continue
 		if bool(collider.get("network_replica")):
 			continue
-		var applied: bool = bool(collider.call("take_damage", 25.0, hit["position"], hit["normal"]))
+		var pellet_damage := float(WEAPON_DATA.get_weapon(weapon_id).get("damage", 25.0))
+		var applied: bool = bool(collider.call("take_damage", pellet_damage, hit["position"], hit["normal"]))
 		if not applied:
 			continue
 		var points := int(collider.call("get_score_value"))
@@ -1033,6 +1059,9 @@ func _cleanup_session() -> void:
 	_dm_states = {}
 	_dm_stats = {}
 	_dm_ended = false
+	_range_score = 0
+	_local_dm_kills = 0
+	_local_dm_deaths = 0
 	current_mode = MODE_RANGE
 	game_mode = MODE_RANGE
 	_target_send_timer = 0.0
@@ -1212,6 +1241,15 @@ func has_discord_presence() -> bool:
 	return _discord_presence != null and is_instance_valid(_discord_presence)
 
 
+func _process(delta: float) -> void:
+	# Периодическая смена фразы во второй строке Rich Presence (меню/тир).
+	_presence_phrase_timer += delta
+	if _presence_phrase_timer >= DISCORD_PHRASE_ROTATE_SECONDS:
+		_presence_phrase_timer = 0.0
+		_presence_phrase_index += 1
+		_update_discord_presence()
+
+
 ## Одиночная активность для Rich Presence («Стрельбище» / «Дезматч» / пусто).
 ## В сетевой игре не используется — там показывается лобби и режим.
 func set_solo_activity(title: String) -> void:
@@ -1221,11 +1259,53 @@ func set_solo_activity(title: String) -> void:
 	_update_discord_presence()
 
 
-## Activity для Discord Rich Presence: игровой режим и количество людей в лобби.
+## Текущий счёт стрельбища для динамичной второй строки Rich Presence.
+func set_range_score(score: int) -> void:
+	var clean := maxi(score, 0)
+	if _range_score == clean:
+		return
+	_range_score = clean
+	_update_discord_presence()
+
+
+## Счёт локального игрока в дезматче (убийства/смерти) для Rich Presence.
+func set_local_dm_score(kills: int, deaths: int) -> void:
+	var k := maxi(kills, 0)
+	var d := maxi(deaths, 0)
+	if _local_dm_kills == k and _local_dm_deaths == d:
+		return
+	_local_dm_kills = k
+	_local_dm_deaths = d
+	_update_discord_presence()
+
+
+func _presence_phrase(phrases: Array[String]) -> String:
+	if phrases.is_empty():
+		return ""
+	return phrases[posmod(_presence_phrase_index, phrases.size())]
+
+
+func _range_state_line(score: int) -> String:
+	var phrase := _presence_phrase(DISCORD_RANGE_PHRASES)
+	if score > 0:
+		return "Счёт: %d · %s" % [score, phrase]
+	return phrase
+
+
+func _dm_state_line() -> String:
+	return "Убийств: %d · Смертей: %d" % [_local_dm_kills, _local_dm_deaths]
+
+
+## Activity для Discord Rich Presence.
+## Первая строка (details) — где/режим, вторая (state) — динамичная:
+##  - меню: весёлые фразы (меняются каждые 25 с);
+##  - стрельбище: «Учится стрелять», «Не нашёл AimLabs», ... (+ счёт после попаданий);
+##  - дезматч: счёт игрока (убийства/смерти);
+##  - лобби: количество игроков в лобби.
 func get_discord_activity() -> Dictionary:
 	var activity := {
 		"details": "В главном меню",
-		"state": "Стрельбище · Дезматч",
+		"state": _presence_phrase(DISCORD_MENU_PHRASES),
 		"timestamps": {"start": _presence_started_at},
 	}
 	if in_lobby:
@@ -1234,17 +1314,25 @@ func get_discord_activity() -> Dictionary:
 		var mode_title := "Дезматч" if active_mode == MODE_DEATHMATCH else "Стрельбище"
 		if _in_game:
 			activity["details"] = mode_title
-			activity["state"] = "В лобби: %d / %d игроков" % [players_count, MAX_PLAYERS]
+			if active_mode == MODE_DEATHMATCH:
+				activity["state"] = _dm_state_line()
+			else:
+				var local_score := maxi(_range_score, int(scores.get(local_peer_id, 0)))
+				activity["state"] = _range_state_line(local_score)
 		else:
 			activity["details"] = "Лобби · " + mode_title
-			activity["state"] = "Игроков в лобби: %d / %d" % [players_count, MAX_PLAYERS]
+			activity["state"] = "Игроков: %d / %d" % [players_count, MAX_PLAYERS]
 		activity["party"] = {
 			"id": lobby_id if lobby_id != "" else "svo2-solo",
 			"size": [players_count, MAX_PLAYERS],
 		}
 	elif _solo_activity != "":
-		activity["details"] = "Одиночная игра · " + _solo_activity
-		activity["state"] = "1 игрок"
+		if _solo_activity == "Дезматч":
+			activity["details"] = "Одиночная игра · Дезматч"
+			activity["state"] = _dm_state_line()
+		else:
+			activity["details"] = "Одиночная игра · " + _solo_activity
+			activity["state"] = _range_state_line(_range_score)
 	return activity
 
 
