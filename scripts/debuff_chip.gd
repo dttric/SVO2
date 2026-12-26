@@ -8,12 +8,12 @@ extends Control
 
 enum Kind { HIT = 0, RELOAD = 1, SPEED = 2 }
 
-const FONT_SIZE: int = 14
-const CHIP_HEIGHT: float = 32.0
-const PAD_LEFT: float = 10.0
-const PAD_RIGHT: float = 14.0
-const ICON_WIDTH: float = 22.0
-const GAP: float = 6.0
+const FONT_SIZE: int = 12
+const CHIP_HEIGHT: float = 26.0
+const PAD_LEFT: float = 8.0
+const PAD_RIGHT: float = 10.0
+const ICON_WIDTH: float = 18.0
+const GAP: float = 5.0
 
 var kind: int = Kind.HIT
 var label_text: String = ""
@@ -90,21 +90,21 @@ func _draw_icon(c: Vector2, color: Color) -> void:
 	match kind:
 		Kind.HIT:
 			var bolt := PackedVector2Array([
-				c + Vector2(3.0, -9.0), c + Vector2(-5.5, 1.2), c + Vector2(-0.8, 1.2),
-				c + Vector2(-2.8, 9.0), c + Vector2(5.5, -1.2), c + Vector2(0.8, -1.2),
+				c + Vector2(2.6, -8.0), c + Vector2(-4.8, 1.0), c + Vector2(-0.7, 1.0),
+				c + Vector2(-2.4, 8.0), c + Vector2(4.8, -1.0), c + Vector2(0.7, -1.0),
 			])
 			draw_colored_polygon(bolt, color)
 		Kind.RELOAD:
-			draw_arc(c, 7.2, -2.35, 2.25, 16, color, 2.1, true)
-			var tip := c + Vector2(cos(2.25), sin(2.25)) * 7.2
+			draw_arc(c, 6.2, -2.35, 2.25, 16, color, 1.9, true)
+			var tip := c + Vector2(cos(2.25), sin(2.25)) * 6.2
 			draw_colored_polygon(PackedVector2Array([
-				tip + Vector2(2.8, 4.4), tip + Vector2(-3.6, 3.4), tip + Vector2(0.4, -2.8),
+				tip + Vector2(2.4, 3.8), tip + Vector2(-3.1, 2.9), tip + Vector2(0.3, -2.4),
 			]), color)
 		_:
-			draw_circle(c + Vector2(3.0, -7.5), 2.3, color)
-			draw_line(c + Vector2(1.2, -4.5), c + Vector2(-1.0, 1.5), color, 2.2, true)
-			draw_line(c + Vector2(1.2, -4.0), c + Vector2(5.0, -2.2), color, 2.0, true)
-			draw_line(c + Vector2(1.2, -4.0), c + Vector2(-4.2, -2.8), color, 2.0, true)
-			draw_line(c + Vector2(-1.0, 1.5), c + Vector2(-4.8, 7.8), color, 2.2, true)
-			draw_line(c + Vector2(-1.0, 1.5), c + Vector2(3.6, 3.8), color, 2.2, true)
-			draw_line(c + Vector2(3.6, 3.8), c + Vector2(4.6, 8.0), color, 2.2, true)
+			draw_circle(c + Vector2(2.6, -6.6), 2.0, color)
+			draw_line(c + Vector2(1.0, -4.0), c + Vector2(-0.9, 1.3), color, 1.9, true)
+			draw_line(c + Vector2(1.0, -3.5), c + Vector2(4.4, -1.9), color, 1.7, true)
+			draw_line(c + Vector2(1.0, -3.5), c + Vector2(-3.7, -2.5), color, 1.7, true)
+			draw_line(c + Vector2(-0.9, 1.3), c + Vector2(-4.2, 6.9), color, 1.9, true)
+			draw_line(c + Vector2(-0.9, 1.3), c + Vector2(3.2, 3.4), color, 1.9, true)
+			draw_line(c + Vector2(3.2, 3.4), c + Vector2(4.1, 7.1), color, 1.9, true)

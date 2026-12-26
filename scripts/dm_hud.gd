@@ -93,24 +93,24 @@ func _build_health_widget() -> void:
 	_hp_widget.anchor_right = 0.0
 	_hp_widget.anchor_bottom = 1.0
 	_hp_widget.offset_left = 24.0
-	_hp_widget.offset_top = -424.0
+	_hp_widget.offset_top = -300.0
 	_hp_widget.offset_right = 24.0 + HP_INDICATOR.CARD_SIZE.x
-	_hp_widget.offset_bottom = -172.0
+	_hp_widget.offset_bottom = -152.0
 	_hp_widget.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hp_widget)
 
 	_debuff_box = VBoxContainer.new()
 	_debuff_box.name = "DebuffBox"
 	_debuff_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_debuff_box.add_theme_constant_override("separation", 6)
+	_debuff_box.add_theme_constant_override("separation", 4)
 	_debuff_box.anchor_left = 0.0
 	_debuff_box.anchor_top = 1.0
 	_debuff_box.anchor_right = 0.0
 	_debuff_box.anchor_bottom = 1.0
 	_debuff_box.offset_left = 0.0
-	_debuff_box.offset_top = 8.0
-	_debuff_box.offset_right = 300.0
-	_debuff_box.offset_bottom = 8.0 + 110.0
+	_debuff_box.offset_top = 6.0
+	_debuff_box.offset_right = 260.0
+	_debuff_box.offset_bottom = 6.0 + 86.0
 	_hp_widget.add_child(_debuff_box)
 
 	for kind in [DEBUFF_CHIP.Kind.HIT, DEBUFF_CHIP.Kind.RELOAD, DEBUFF_CHIP.Kind.SPEED]:
