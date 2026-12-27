@@ -50,7 +50,8 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 
 @export_group("Free-Aim / Deadzone")
 ## Пределы мёртвой зоны в градусах: (yaw, pitch).
-@export var deadzone_hip_degrees: Vector2 = Vector2(8.0, 5.0)
+## Hip-зона (свободный ход оружия до поворота камеры) увеличена в 1.7 раза: 8°×5° → 13.6°×8.5°.
+@export var deadzone_hip_degrees: Vector2 = Vector2(13.6, 8.5)
 @export var deadzone_ads_classic_degrees: Vector2 = Vector2(0.8, 0.5)
 @export var deadzone_ads_canted_degrees: Vector2 = Vector2(2.6, 1.8)
 ## Базовая чувствительность мыши, рад/пиксель.
