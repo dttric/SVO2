@@ -60,24 +60,24 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 ## Скорость, с которой камера догоняет оружие, 1/с.
 @export var camera_follow_speed_hip: float = 12.0
 @export var camera_follow_speed_ads: float = 24.0
-@export var ads_in_speed: float = 18.0
-@export var ads_out_speed: float = 15.0
+@export var ads_in_speed: float = 30.0
+@export var ads_out_speed: float = 24.0
 ## Насколько в ADS оружие выравнивается по линии камеры (1 — полностью).
 @export var ads_classic_align: float = 1.0
 @export var ads_canted_align: float = 0.35
 
 @export_group("Sway / инерция")
 ## Жёстче и быстрее: наводка должна быть резкой, без заметного отставания оружия.
-@export var sway_stiffness: float = 380.0
+@export var sway_stiffness: float = 900.0
 ## Коэффициент демпфирования: 1 — критическое, <1 — лёгкий overshoot.
-@export var sway_damping_ratio: float = 0.62
-@export var sway_yaw_per_px_s: float = 0.000022
-@export var sway_pitch_per_px_s: float = 0.000018
-@export var sway_roll_per_px_s: float = 0.000014
-@export var sway_max_angle_deg: float = 3.5
-@export var sway_pos_x_per_px_s: float = 0.000006
-@export var sway_pos_y_per_px_s: float = 0.0000045
-@export var sway_max_pos: float = 0.02
+@export var sway_damping_ratio: float = 0.8
+@export var sway_yaw_per_px_s: float = 0.000006
+@export var sway_pitch_per_px_s: float = 0.000005
+@export var sway_roll_per_px_s: float = 0.000003
+@export var sway_max_angle_deg: float = 1.8
+@export var sway_pos_x_per_px_s: float = 0.000002
+@export var sway_pos_y_per_px_s: float = 0.0000015
+@export var sway_max_pos: float = 0.012
 @export var ads_sway_multiplier: float = 0.3
 @export var breathing_angle_deg: float = 0.15
 @export var breathing_pos: float = 0.0012
@@ -97,8 +97,8 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 @export var recoil_pitch_impulse: float = 0.85
 @export var recoil_yaw_impulse: float = 0.22
 @export var recoil_back_impulse: float = 0.9
-@export var recoil_stiffness: float = 130.0
-@export var recoil_damping_ratio: float = 0.74
+@export var recoil_stiffness: float = 240.0
+@export var recoil_damping_ratio: float = 0.82
 @export var camera_recoil_kick: float = 0.28
 @export var camera_recoil_trauma: float = 0.10
 
@@ -114,8 +114,8 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 ## Максимальный подъём ствола вверх, градусы.
 @export var wall_max_pitch_deg: float = 68.0
 @export var wall_margin: float = 0.05
-@export var wall_retract_speed: float = 28.0
-@export var wall_return_speed: float = 9.0
+@export var wall_retract_speed: float = 34.0
+@export var wall_return_speed: float = 16.0
 
 @export_group("Патроны и перезарядка")
 ## Ёмкость магазина (без патрона в патроннике).
@@ -163,6 +163,8 @@ var current_spread_deg: float = 0.0
 var current_hip_spread: float = 0.0
 var current_move_spread: float = 0.0
 var current_air_spread: float = 0.0
+var current_aim_recoil_pitch_deg: float = 0.0
+var current_aim_recoil_yaw_deg: float = 0.0
 var _weapon_models: Dictionary = {}
 var _model_root: Node3D
 
@@ -396,6 +398,8 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	current_hip_spread = float(data.get("hip_spread_deg", 0.0))
 	current_move_spread = float(data.get("move_spread_deg", 0.0))
 	current_air_spread = float(data.get("air_spread_deg", 0.0))
+	current_aim_recoil_pitch_deg = float(data.get("aim_recoil_pitch_deg", 0.0))
+	current_aim_recoil_yaw_deg = float(data.get("aim_recoil_yaw_deg", 0.0))
 	fire_rate = float(data.get("fire_rate", 8.0))
 	magazine_size = int(data.get("magazine", 30))
 	reserve_ammo_start = int(data.get("reserve", 120))
@@ -774,6 +778,9 @@ func fire() -> bool:
 	if _camera != null and _camera.has_method("add_recoil"):
 		_camera.add_recoil(camera_recoil_kick, randf_range(-0.35, 0.35) * camera_recoil_kick)
 		_camera.add_trauma(camera_recoil_trauma)
+	# Реальная отдача: подбрасывает сам прицел (aim_pitch/aim_yaw), а не только
+	# визуальную пружину оружия — нужно компенсировать мышью.
+	_apply_aim_recoil()
 
 	var origin: Vector3 = muzzle.global_position
 	var direction: Vector3 = -muzzle.global_transform.basis.z.normalized()
@@ -822,6 +829,18 @@ func fire() -> bool:
 	if networked:
 		online.submit_shot(origin, direction, first_tracer_end, current_weapon_id, shot_seed, spread_bonus)
 	return true
+
+
+## Отдача прицела: подброс aim_pitch вверх и случайное отклонение aim_yaw.
+func _apply_aim_recoil() -> void:
+	if _player == null:
+		return
+	var pitch_delta := deg_to_rad(current_aim_recoil_pitch_deg * randf_range(0.85, 1.15))
+	var yaw_delta := deg_to_rad(randf_range(-current_aim_recoil_yaw_deg, current_aim_recoil_yaw_deg))
+	var min_pitch := deg_to_rad(float(_player.min_pitch_degrees))
+	var max_pitch := deg_to_rad(float(_player.max_pitch_degrees))
+	_player.aim_pitch = clampf(float(_player.aim_pitch) + pitch_delta, min_pitch, max_pitch)
+	_player.aim_yaw = wrapf(float(_player.aim_yaw) + yaw_delta, -PI, PI)
 
 
 ## Дополнительный разброс от бедра (градусы): чем меньше ADS и чем быстрее

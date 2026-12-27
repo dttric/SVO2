@@ -49,8 +49,8 @@ extends Camera3D
 @export var shake_noise_speed: float = 26.0
 
 @export_group("Отдача камеры")
-@export var recoil_stiffness: float = 160.0
-@export var recoil_damping: float = 19.0
+@export var recoil_stiffness: float = 240.0
+@export var recoil_damping: float = 24.0
 
 # Публичная статистика (используется тестами и отладкой).
 var footsteps_count: int = 0
