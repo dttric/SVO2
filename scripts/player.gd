@@ -368,6 +368,9 @@ func _on_landed() -> void:
 	_jump_cooldown_left = jump_cooldown
 	if _fall_speed > 1.5 and camera != null:
 		camera.on_land(_fall_speed)
+		var sfx := get_node_or_null("/root/SoundFX")
+		if sfx != null and sfx.has_method("play_landing"):
+			sfx.play_landing(_fall_speed)
 
 
 # ---------------------------------------------------------------------------
@@ -441,8 +444,13 @@ func _update_footsteps(delta: float) -> void:
 		var phase_before := step_phase
 		step_phase += speed * delta / step_length * PI
 		if floori(step_phase / PI) != floori(phase_before / PI):
+			var fast_step := is_sprinting or speed > walk_speed * 1.15
 			if camera != null:
-				camera.on_footstep(is_sprinting or speed > walk_speed * 1.15)
+				camera.on_footstep(fast_step)
+			# Звук шага по бетону: громкость/тон зависят от бега и приседа.
+			var sfx := get_node_or_null("/root/SoundFX")
+			if sfx != null and sfx.has_method("play_footstep"):
+				sfx.play_footstep(fast_step, crouch_blend)
 
 
 # --- Интерфейс для оружия, HUD и прицела ---

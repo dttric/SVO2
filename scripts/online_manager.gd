@@ -443,7 +443,7 @@ func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon
 	var dir := direction.normalized()
 	if is_hosting:
 		_resolve_shot(local_peer_id, origin, dir, weapon_id, shot_seed, spread_bonus_deg)
-		_broadcast_shot_fx(local_peer_id, origin, end_point)
+		_broadcast_shot_fx(local_peer_id, origin, end_point, weapon_id)
 	else:
 		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id, shot_seed, spread_bonus_deg)
 
@@ -807,12 +807,12 @@ func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, 
 	if _find_roster_entry(sender).is_empty():
 		return
 	_resolve_shot(sender, origin, direction.normalized(), weapon_id, shot_seed, spread_bonus_deg)
-	_broadcast_shot_fx(sender, origin, end_point)
+	_broadcast_shot_fx(sender, origin, end_point, weapon_id)
 
 
 @rpc("authority", "call_remote", "unreliable")
-func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
-	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
+func _rpc_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
+	_play_remote_shot_fx(shooter_peer_id, origin, end_point, weapon_id)
 
 
 ## Хост-авторитет: луч(и) по физическому стволу.
@@ -896,17 +896,17 @@ func _award_points(peer_id: int, points: int) -> void:
 				player.report_target_hit(points)
 
 
-func _broadcast_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
-	_rpc_shot_fx.rpc(shooter_peer_id, origin, end_point)
-	_play_remote_shot_fx(shooter_peer_id, origin, end_point)
+func _broadcast_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
+	_rpc_shot_fx.rpc(shooter_peer_id, origin, end_point, weapon_id)
+	_play_remote_shot_fx(shooter_peer_id, origin, end_point, weapon_id)
 
 
-func _play_remote_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3) -> void:
+func _play_remote_shot_fx(shooter_peer_id: int, origin: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
 	if shooter_peer_id == local_peer_id:
 		return
 	var avatar = _avatars.get(shooter_peer_id)
 	if avatar != null and is_instance_valid(avatar):
-		avatar.play_fire_fx(origin, end_point)
+		avatar.play_fire_fx(origin, end_point, weapon_id)
 
 
 # ===========================================================================

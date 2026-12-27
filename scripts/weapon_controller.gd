@@ -21,10 +21,13 @@ signal ammo_changed(current: int, reserve: int)
 signal reload_started(duration: float)
 signal reload_finished()
 signal dry_fired()
+## Сменилось текущее оружие (после apply_weapon_data).
+signal weapon_changed(weapon_id: String)
 
 ## Каталог оружия и процедурные 3D-модели (PS1-стиль).
 const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
 const WEAPON_MODELS := preload("res://scripts/weapon_models.gd")
+const SHELL_CASING := preload("res://scripts/shell_casing.gd")
 ## Статические меши WeaponRig из player.tscn (исходная модель винтовки):
 ## на старте скрываются и заменяются моделями из weapon_models.gd.
 ## RedDotMesh, RedDot, Muzzle, MuzzleFlash, LaserOrigin, Flashlight,
@@ -212,8 +215,11 @@ var _reload_total_time: float = 1.0
 var _reload_needed: int = 0
 var _reload_target_capacity: int = 0
 var _reload_chamber_after: bool = false
-var _dry_fire_player: AudioStreamPlayer
-var _dry_fire_stream: AudioStreamWAV
+
+# --- Звук (autoload SoundFX) ---
+var _sound: Node
+var _shot_sound: Dictionary = {}
+var _sound_queue: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -235,14 +241,12 @@ func _ready() -> void:
 	# Модели всех видов оружия (пистолет, ПП, дробовик, винтовка, снайперка).
 	_init_weapon_models()
 
-	# Патроны и звук пустого щелчка (генерируется процедурно, без внешних файлов).
+	# Патроны и звуковая система (выстрелы, перезарядка, пустой магазин, гильзы, эхо).
 	_init_ammo()
-	_dry_fire_player = AudioStreamPlayer.new()
-	_dry_fire_player.name = "DryFirePlayer"
-	_dry_fire_stream = _make_dry_fire_stream()
-	_dry_fire_player.stream = _dry_fire_stream
-	_dry_fire_player.volume_db = -6.0
-	add_child(_dry_fire_player)
+	_sound = get_node_or_null("/root/SoundFX")
+	if _sound != null:
+		_shot_sound = _sound.get_profile(current_weapon_id)
+		_sound.prepare_weapon(current_weapon_id)
 
 	position = hip_position
 	rotation = _hip_rot
@@ -380,6 +384,7 @@ func get_weapon_state() -> Dictionary:
 
 ## Отменяет текущую перезарядку (смена оружия / смерть).
 func cancel_reload() -> void:
+	_clear_sound_queue()
 	if not is_reloading:
 		return
 	is_reloading = false
@@ -391,6 +396,7 @@ func cancel_reload() -> void:
 ## Применяет характеристики оружия из каталога (WeaponData).
 ## saved_state — сохранённые патроны этого же оружия при переключении слота.
 func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_state: Dictionary = {}) -> void:
+	_clear_sound_queue()
 	current_weapon_id = str(data.get("id", "pistol"))
 	current_weapon_name = str(data.get("name", "Оружие"))
 	damage = float(data.get("damage", 25.0))
@@ -429,7 +435,11 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 			reserve_ammo = maxi(int(saved_state.get("reserve", reserve_ammo)), 0)
 		_chambered = bool(saved_state.get("chambered", _chambered))
 	_apply_weapon_visuals()
+	if _sound != null:
+		_shot_sound = _sound.get_profile(current_weapon_id)
+		_sound.prepare_weapon(current_weapon_id)
 	ammo_changed.emit(current_ammo, reserve_ammo)
+	weapon_changed.emit(current_weapon_id)
 
 
 ## Текущая ёмкость: magazine_size (+1, если включён патрон в патроннике и он дослан).
@@ -474,6 +484,7 @@ func start_reload() -> bool:
 	_reload_time_left = _reload_total_time
 	is_reloading = true
 	reload_started.emit(_reload_total_time)
+	_queue_reload_sequence(tactical, needed, _reload_total_time)
 	return true
 
 
@@ -503,29 +514,143 @@ func _update_reload(delta: float) -> void:
 
 func _play_dry_fire() -> void:
 	dry_fired.emit()
-	if _dry_fire_player != null:
-		_dry_fire_player.play()
+	if _sound != null:
+		_sound.play_dry_fire(_mech_pitch(), current_weapon_id)
 
 
-## Процедурный короткий щелчок курка по пустому магазину (AudioStreamWAV).
-func _make_dry_fire_stream() -> AudioStreamWAV:
-	var rate := 44100
-	var sample_count := int(rate * 0.045)
-	var data := PackedByteArray()
-	data.resize(sample_count * 2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1337
-	for i in sample_count:
-		var t := float(i) / float(rate)
-		var envelope := exp(-t * 95.0)
-		var sample := (sin(TAU * 2400.0 * t) * 0.55 + rng.randf_range(-1.0, 1.0) * 0.45) * envelope
-		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = rate
-	stream.stereo = false
-	stream.data = data
-	return stream
+# ---------------------------------------------------------------------------
+# Звуковая система: очередь событий, выстрел, перезарядка, гильзы, попадания
+# ---------------------------------------------------------------------------
+
+## Питч механических звуков оружия (сэмплы уже записаны с нужного ствола).
+func _mech_pitch() -> float:
+	return 1.0
+
+
+func _queue_sound(stream_name: String, delay: float, volume_db: float = 0.0, pitch: float = 1.0) -> void:
+	_sound_queue.append({
+		"name": stream_name,
+		"left": maxf(delay, 0.0),
+		"vol": volume_db,
+		"pitch": pitch,
+	})
+
+
+func _clear_sound_queue() -> void:
+	_sound_queue.clear()
+
+
+func _update_sound_queue(delta: float) -> void:
+	if _sound_queue.is_empty():
+		return
+	var i := 0
+	while i < _sound_queue.size():
+		var event: Dictionary = _sound_queue[i]
+		event["left"] = float(event.get("left", 0.0)) - delta
+		if float(event["left"]) <= 0.0:
+			_sound_queue.remove_at(i)
+			if _sound != null:
+				_sound.play_2d_named(str(event.get("name", "")), float(event.get("vol", 0.0)), float(event.get("pitch", 1.0)))
+		else:
+			i += 1
+
+
+## План звуков перезарядки: у каждого оружия своя механика и свои реальные
+## сэмплы (магазин, затворная рама, затвор-защёлка, помпа, дозарядка дробовика).
+## События привязаны к прогрессу перезарядки (с учётом замедления от дебаффов).
+func _queue_reload_sequence(tactical: bool, needed: int, total: float) -> void:
+	_clear_sound_queue()
+	var mp := _mech_pitch()
+	var duration := maxf(total, 0.05)
+	match current_weapon_id:
+		"pistol":
+			_queue_sound("pistol_mag_release", 0.02 * duration, -4.0, mp)
+			_queue_sound("pistol_mag_out", 0.10 * duration, -3.0, mp)
+			_queue_sound("pistol_mag_in", 0.36 * duration, -2.0, mp)
+			if tactical:
+				# Тактическая: передёрнуть затвор (назад) и отпустить.
+				_queue_sound("pistol_slide_rack", 0.62 * duration, -2.0, mp)
+				_queue_sound("pistol_slide_release", 0.62 * duration + 0.30, -2.0, mp)
+			else:
+				_queue_sound("pistol_slide_release", 0.76 * duration, -1.5, mp)
+		"smg":
+			_queue_sound("smg_mag_out", 0.06 * duration, -3.0, mp)
+			_queue_sound("smg_mag_in", 0.36 * duration, -2.0, mp)
+			_queue_sound("smg_bolt_release", 0.66 * duration, -2.0, mp)
+			_queue_sound("smg_mag_in", 0.86 * duration, -8.0, mp + 0.04)
+		"shotgun":
+			# Трубчатый магазин: патроны досылаются по одному, в конце — помпа.
+			var shells := clampi(needed, 1, 8)
+			var first_at := 0.08 * duration
+			var span := 0.50 * duration
+			for i in shells:
+				var frac := float(i) / float(maxi(shells - 1, 1)) if shells > 1 else 0.0
+				_queue_sound("shell_insert_shotgun", first_at + span * frac, -2.5, mp + randf_range(-0.03, 0.03))
+			_queue_sound("pump_shotgun", 0.69 * duration, -3.0, mp)
+		"sniper":
+			_queue_sound("sniper_mag_out", 0.03 * duration, -3.0, mp)
+			_queue_sound("sniper_mag_in", 0.16 * duration, -2.0, mp)
+			_queue_sound("sniper_bolt_cycle", 0.36 * duration, -2.0, mp)
+		_:
+			# Винтовка АК: снятие магазина, установка и передёргивание затворной рамы.
+			_queue_sound("rifle_mag_out", 0.05 * duration, -3.0, mp)
+			_queue_sound("rifle_mag_in", 0.35 * duration, -2.0, mp)
+			_queue_sound("rifle_bolt_rack", 0.58 * duration, -2.0, mp)
+
+
+## Звуки после выстрела: помпа дробовика, цикл затвора снайперки, лязг затвора
+## ПП, защёлка последнего патрона у оружия с задержкой затвора.
+func _queue_shot_mechanics() -> void:
+	if bool(_shot_sound.get("pump", false)):
+		_queue_sound("pump_shotgun", 0.20, -7.0, _mech_pitch())
+	elif bool(_shot_sound.get("bolt", false)):
+		_queue_sound("sniper_bolt_cycle", 0.14, -5.0, _mech_pitch())
+	else:
+		var mech_name := str(_shot_sound.get("mech_sound", ""))
+		if mech_name != "":
+			_queue_sound(mech_name, float(_shot_sound.get("mech_delay", 0.04)), float(_shot_sound.get("mech_db", -8.0)), _mech_pitch())
+		if current_ammo == 0 and bool(_shot_sound.get("last_round", false)):
+			_queue_sound("last_round_" + current_weapon_id, 0.04, -4.5, _mech_pitch())
+
+
+func _play_gunshot_sound() -> void:
+	if _sound != null:
+		_sound.play_gunshot(current_weapon_id)
+
+
+## Выбрасывает из окна выброса гильзу (визуал + физика + звон при падении).
+func _eject_casing() -> void:
+	if _camera == null:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var scene: Node = tree.current_scene
+	if scene == null and _player != null:
+		scene = _player.get_parent()
+	if scene == null:
+		return
+	var shell_type := str(_shot_sound.get("shell", current_weapon_id))
+	var cam_xf := _camera.global_transform
+	var right := cam_xf.basis.x
+	var up := cam_xf.basis.y
+	var forward := -cam_xf.basis.z
+	# Точка выброса в пространстве камеры: справа от оружия, чуть ниже и впереди.
+	var side := lerpf(0.17, 0.06, ads_blend)
+	var lift := lerpf(-0.13, -0.065, ads_blend)
+	var ahead := lerpf(0.33, 0.27, ads_blend)
+	var pos := cam_xf.origin + right * side + up * lift + forward * ahead
+	# Скорость: вправо, вверх и немного назад (к стрелку), плюс инерция игрока.
+	var local_velocity := Vector3(randf_range(1.5, 2.3), randf_range(0.9, 1.5), randf_range(0.05, 0.45))
+	var velocity := cam_xf.basis * local_velocity + Vector3(0.0, 0.35, 0.0)
+	if _player is CharacterBody3D:
+		velocity += (_player as CharacterBody3D).velocity * 0.55
+	var spin := Vector3(randf_range(-14.0, 14.0), randf_range(-10.0, 10.0), randf_range(-14.0, 14.0))
+	var casing: RigidBody3D = SHELL_CASING.new()
+	var exclude_body: PhysicsBody3D = _player as PhysicsBody3D if _player is PhysicsBody3D else null
+	casing.configure(shell_type, exclude_body)
+	scene.add_child(casing)
+	casing.launch(pos, velocity, spin)
 
 
 ## Экранная точка, куда смотрит физический ствол (для прицела HUD).
@@ -564,6 +689,7 @@ func _physics_process(delta: float) -> void:
 	_update_wall_avoidance(delta)
 	_update_flash(delta)
 	_update_reload(delta)
+	_update_sound_queue(delta)
 	_update_fire(delta)
 	_update_laser_and_light()
 
@@ -777,6 +903,9 @@ func fire() -> bool:
 	ammo_changed.emit(current_ammo, reserve_ammo)
 
 	_show_muzzle_flash()
+	_play_gunshot_sound()
+	_eject_casing()
+	_queue_shot_mechanics()
 
 	# Импульс отдаче оружию и камере.
 	_recoil_pitch_vel += recoil_pitch_impulse

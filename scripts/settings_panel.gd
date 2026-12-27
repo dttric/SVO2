@@ -19,6 +19,7 @@ const FALLBACK_DEFAULTS := {
 	"vignette": 0.7,
 	"film_grain": 0.025,
 	"auto_reload": false,
+	"sfx_volume": 0.8,
 	"fullscreen": false,
 }
 
@@ -63,6 +64,8 @@ func _build() -> void:
 		func(v: float) -> String: return "×%.2f" % (v / 0.0022))
 	_add_slider("fov", "УГОЛ ОБЗОРА (FOV)", 85.0, 115.0, 1.0,
 		func(v: float) -> String: return "%d°" % int(round(v)))
+	_add_slider("sfx_volume", "ГРОМКОСТЬ ЗВУКА", 0.0, 1.0, 0.05,
+		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)))
 	_add_check("ps1_filter", "РЕТРО-ФИЛЬТР PS1 (ПИКСЕЛИ + ДИЗЕРИНГ)")
 	_add_slider("lens_distortion", "ДИСТОРСИЯ ОБЪЕКТИВА", 0.0, 0.6, 0.01,
 		func(v: float) -> String: return "%.2f" % v)

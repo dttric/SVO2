@@ -4,8 +4,8 @@ extends Node3D
 ##
 ##  - карта deathmatch_map.gd, игрок FPSPlayer с хитбоксами по частям тела;
 ##  - здоровье и дебаффы в CombatHealth (голова/торс/руки/ноги);
-##  - магазин в стиле CS2: деньги за убийства, закупка в зоне спавна в течение
-##    20 секунд после возрождения, слоты 1/2, продажа основного оружия за 50%;
+##  - всё оружие бесплатное: по B открывается колесо выбора оружия (WeaponWheel),
+##    выбор бесплатно выдаёт ствол и скрывает колесо; слоты 1/2/3;
 ##  - респавн через 3 секунды (таймер ведёт хост), лимит убийств 25;
 ##  - HUD dm_hud.gd (HP, части тела, дебаффы, деньги, патроны, таблица, килл-фид).
 
@@ -37,6 +37,9 @@ var _roster: Array = []
 
 
 func _ready() -> void:
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("set_environment"):
+		sfx.set_environment("deathmatch")
 	_settings = get_node_or_null("/root/Settings")
 	if _settings != null and _settings.has_signal("changed"):
 		_settings.changed.connect(_on_setting_changed)
@@ -66,7 +69,6 @@ func _ready() -> void:
 
 	if hud != null:
 		hud.buy_requested.connect(_on_buy_requested)
-		hud.sell_requested.connect(_on_sell_requested)
 		hud.close_shop_requested.connect(_close_shop)
 		hud.leave_requested.connect(_leave_to_menu)
 
@@ -132,6 +134,13 @@ func _exit_tree() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+const DM_WEAPON_ACTIONS: Array[String] = ["slot_primary", "slot_secondary", "slot_third", "weapon_4", "weapon_5"]
+## Через сколько секунд после последней прокрутки мыши панель-колесо скрывается.
+const WHEEL_SCROLL_CLOSE_DELAY: float = 0.8
+
+var _wheel_auto_close_left: float = 0.0
+
+
 func _input(event: InputEvent) -> void:
 	if get_tree() == null or get_tree().paused:
 		return
@@ -143,21 +152,42 @@ func _input(event: InputEvent) -> void:
 		elif _alive:
 			_open_shop()
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_cancel") and _shop_open:
-		_close_shop()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("slot_primary"):
-		if _alive and not _shop_open and not _match_ended:
-			_equip_slot("primary")
-	elif event.is_action_pressed("slot_secondary"):
-		if _alive and not _shop_open and not _match_ended:
-			_equip_slot("secondary")
-	elif event.is_action_pressed("slot_third"):
-		if _alive and not _shop_open and not _match_ended:
-			_equip_slot("third")
+		return
+	var wheel_step := 0
+	if event is InputEventMouseButton and event.pressed:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			wheel_step = 1
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			wheel_step = -1
+	if _shop_open:
+		# Выбор оружия — только через панель по B: пока она открыта, Esc/B
+		# закрывают её, 1–5, клик или прокрутка мыши выбирают оружие (бесплатно);
+		# после выбора панель скрывается.
+		if event.is_action_pressed("ui_cancel"):
+			_close_shop()
+			get_viewport().set_input_as_handled()
+			return
+		if wheel_step != 0:
+			_cycle_dm_weapon(wheel_step, false)
+			get_viewport().set_input_as_handled()
+			return
+		var order: Array[String] = WEAPON_DATA.get_order()
+		for i in mini(DM_WEAPON_ACTIONS.size(), order.size()):
+			if event.is_action_pressed(DM_WEAPON_ACTIONS[i]):
+				_on_buy_requested(order[i])
+				get_viewport().set_input_as_handled()
+				return
+		return
+	# В обычной игре (панель закрыта) 1–5 и колесо мыши ничего не делают.
 
 
 func _process(delta: float) -> void:
+	# Панель, открытая по B: после выбора прокруткой мыши скрывается через паузу.
+	if _shop_open and _wheel_auto_close_left > 0.0:
+		_wheel_auto_close_left -= delta
+		if _wheel_auto_close_left <= 0.0:
+			_close_shop()
 	if not _match_ended:
 		if _alive:
 			_buy_time_left = maxf(_buy_time_left - delta, 0.0)
@@ -185,6 +215,7 @@ func _open_shop() -> void:
 	if _shop_open or not _alive or _match_ended:
 		return
 	_shop_open = true
+	_wheel_auto_close_left = 0.0
 	if player != null:
 		player.set_input_enabled(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -195,6 +226,7 @@ func _close_shop() -> void:
 	if not _shop_open:
 		return
 	_shop_open = false
+	_wheel_auto_close_left = 0.0
 	if player != null and _alive and not _match_ended and get_tree() != null and not get_tree().paused:
 		player.set_input_enabled(true)
 	if get_tree() != null and not get_tree().paused and not _match_ended:
@@ -202,93 +234,72 @@ func _close_shop() -> void:
 	_update_hud()
 
 
-func _in_buy_zone() -> bool:
-	if player == null:
-		return false
-	var pos := player.global_position
-	for spawn in DM_RULES.SPAWN_POINTS:
-		var dx := pos.x - spawn.x
-		var dz := pos.z - spawn.z
-		if dx * dx + dz * dz <= DM_RULES.BUY_ZONE_RADIUS * DM_RULES.BUY_ZONE_RADIUS:
-			return true
-	return false
-
-
-func _can_buy() -> bool:
-	return _alive and not _match_ended and _buy_time_left > 0.0 and _in_buy_zone()
-
-
-func _slot_has_weapon(weapon_id: String) -> bool:
-	for slot in ["primary", "secondary", "third"]:
-		if str(_loadout.get(slot, "")) == weapon_id:
-			return true
-	return false
-
-
-func _on_buy_requested(weapon_id: String) -> void:
-	if not WEAPON_DATA.has_weapon(weapon_id) or not _can_buy():
+## Выбор оружия из панели (B): всё оружие бесплатное — без цен, денег,
+## зоны и таймера закупки. close_panel = true — после выбора панель скрывается
+## (клик, 1–5, прокрутка при закрытой панели); false — панель остаётся открытой
+## до паузы после прокрутки мыши.
+func _on_buy_requested(weapon_id: String, close_panel: bool = true) -> void:
+	if not WEAPON_DATA.has_weapon(weapon_id) or not _alive or _match_ended:
+		return
+	if player == null or player.weapon == null:
 		return
 	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
 	var natural_slot := str(data.get("slot", "primary"))
-	if natural_slot == "secondary":
-		# Стартовый пистолет уже есть в слоте 2; покупать его повторно не нужно.
+	var target_slot := "secondary"
+	var already_owned := natural_slot == "secondary"
+	if natural_slot != "secondary":
+		for slot in ["primary", "third"]:
+			if str(_loadout.get(slot, "")) == weapon_id:
+				target_slot = slot
+				already_owned = true
+				break
+		if not already_owned:
+			# Первое основное оружие — в слот 1, второе — в слот 3; если оба заняты,
+			# заменяем текущий основной слот (или слот 1).
+			if str(_loadout.get("primary", "")) == "":
+				target_slot = "primary"
+			elif str(_loadout.get("third", "")) == "":
+				target_slot = "third"
+			elif _current_slot == "primary" or _current_slot == "third":
+				target_slot = _current_slot
+			else:
+				target_slot = "primary"
+	# Это оружие уже в руках — просто закрываем панель (если нужно).
+	if target_slot == _current_slot and str(_loadout.get(target_slot, "")) == weapon_id:
+		if close_panel:
+			_close_shop()
 		return
-	if _slot_has_weapon(weapon_id):
-		return
-	var price := int(data.get("price", 0))
-	if _money < price:
-		return
-	# 3 слота: 1 (primary) и 3 (third) — под основное оружие, 2 (secondary) — пистолет.
-	# Первое купленное основное идёт в слот 1, второе — в слот 3; если оба заняты
-	# другим оружием, покупка заменяет текущий активный слот (или слот 1).
-	var target_slot := "primary"
-	if str(_loadout.get("primary", "")) == "":
-		target_slot = "primary"
-	elif str(_loadout.get("third", "")) == "":
-		target_slot = "third"
-	elif _current_slot == "primary" or _current_slot == "third":
-		target_slot = _current_slot
-	_money -= price
 	_loadout[target_slot] = weapon_id
-	_slot_states.erase(target_slot)
+	if not already_owned:
+		_slot_states.erase(target_slot)
 	if target_slot == _current_slot:
 		_equip_slot(target_slot, true)
 	else:
 		_equip_slot(target_slot)
+	if close_panel:
+		_close_shop()
 
 
-## Слот, который можно продать сейчас: активный (если это не пистолет),
-## иначе первый попавшийся основной слот.
-func _sell_slot() -> String:
-	if _current_slot != "secondary" and str(_loadout.get(_current_slot, "")) != "":
-		return _current_slot
-	if str(_loadout.get("primary", "")) != "":
-		return "primary"
-	if str(_loadout.get("third", "")) != "":
-		return "third"
-	return ""
-
-
-func _on_sell_requested() -> void:
-	if not _can_buy():
+## Прокрутка мыши при открытой панели: перебирает всё оружие по кругу (бесплатно),
+## оставляет панель открытой и обновляет подсветку; панель закрывается через паузу
+## после последней прокрутки.
+func _cycle_dm_weapon(step: int, close_panel: bool) -> void:
+	if player == null or player.weapon == null or not _alive or _match_ended:
 		return
-	var slot := _sell_slot()
-	if slot == "":
+	var order: Array[String] = WEAPON_DATA.get_order()
+	if order.is_empty():
 		return
-	var weapon_id := str(_loadout.get(slot, ""))
-	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
-	var price := int(data.get("price", 0))
-	if price <= 0:
-		return
-	_money += price / 2
-	_loadout[slot] = ""
-	_slot_states.erase(slot)
-	if _current_slot == slot:
-		_equip_slot("secondary")
+	var idx := order.find(str(player.weapon.current_weapon_id))
+	if idx < 0:
+		idx = 0
+	idx = posmod(idx + step, order.size())
+	_on_buy_requested(order[idx], close_panel)
+	if not close_panel and _shop_open:
+		_wheel_auto_close_left = WHEEL_SCROLL_CLOSE_DELAY
 
 
-## Переключение слота 1/2: сохраняет патроны текущего оружия и восстанавливает
-## патроны выбранного (новое оружие из магазина приходит с полным боезапасом).
+## Переключение слота 1/2/3: сохраняет патроны текущего оружия и восстанавливает
+## патроны выбранного (новое оружие из колеса приходит с полным боезапасом).
 func _equip_slot(slot: String, force: bool = false) -> void:
 	if player == null or player.weapon == null:
 		return
@@ -304,6 +315,9 @@ func _equip_slot(slot: String, force: bool = false) -> void:
 	var saved: Dictionary = _slot_states.get(slot, {})
 	weapon.apply_weapon_data(WEAPON_DATA.get_weapon(weapon_id), false, saved)
 	_current_slot = slot
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("play_2d_named"):
+		sfx.play_2d_named("weapon_switch", -7.0, randf_range(0.96, 1.04))
 
 
 # ---------------------------------------------------------------------------
@@ -481,9 +495,10 @@ func _build_hud_state() -> Dictionary:
 		"local_peer_id": _local_id,
 		"respawn_time_left": _respawn_left,
 		"winner_name": _name_for(_winner_id) if _winner_id >= 0 else "",
-		"can_buy": _can_buy(),
-		"buy_time_left": _buy_time_left,
-		"in_buy_zone": _in_buy_zone(),
+		# Всё оружие в дезматче бесплатное: колесо доступно, пока игрок жив.
+		"can_buy": _alive and not _match_ended,
+		"buy_time_left": 0.0,
+		"in_buy_zone": true,
 		"loadout": _loadout.duplicate(true),
 		"current_slot": _current_slot,
 	}

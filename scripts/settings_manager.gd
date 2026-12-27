@@ -17,6 +17,7 @@ const DEFAULTS := {
 	"vignette": 0.7,
 	"film_grain": 0.025,
 	"auto_reload": false,
+	"sfx_volume": 0.8,
 	"fullscreen": false,
 }
 

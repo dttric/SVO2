@@ -1,5 +1,5 @@
 {
-  "_comment": "Характеристики оружия. Урон указан за одну пулю/дробину; у дробовика pellets=8 дробин, spread_deg — конус дроби, hip_spread_deg/move_spread_deg/air_spread_deg — дополнительные градусы разброса от бедра (стоя / на бегу / в воздухе). head_multiplier — множитель урона в голову (баланс 1–3). aim_recoil_pitch_deg / aim_recoil_yaw_deg — подброс прицела вверх/в стороны за выстрел (градусы), camera_recoil — сила кивка камеры. automatic — автоматическое оружие (false = полуавтомат: один выстрел на нажатие, как у пистолета). Порядок в order = порядок в магазине и на клавишах 1-5 в тире.",
+  "_comment": "Характеристики оружия. Урон указан за одну пулю/дробину; у дробовика pellets=8 дробин, spread_deg — конус дроби, hip_spread_deg/move_spread_deg/air_spread_deg — дополнительные градусы разброса от бедра (стоя / на бегу / в воздухе). head_multiplier — множитель урона в голову (баланс 1–3). aim_recoil_pitch_deg / aim_recoil_yaw_deg — подброс прицела вверх/в стороны за выстрел (градусы), camera_recoil — сила кивка камеры. automatic — автоматическое оружие (false = полуавтомат: один выстрел на нажатие, как у пистолета). Порядок в order = порядок в магазине и на клавишах 1-5 в тире. Блок sound задаёт звук выстрела: profile — профиль оружия (pistol, smg, shotgun, rifle, sniper) из scripts/sound_fx.gd (набор сэмплов res://sounds/guns/ и параметры эха/механики), остальные поля (loudness_db, pitch, echo, echo_spacing, echo_count, shell, pump, bolt, last_round, mech_sound, mech_delay, mech_db) переопределяют его параметры.",
   "order": ["pistol", "smg", "shotgun", "rifle", "sniper"],
   "weapons": {
     "pistol": {
@@ -28,7 +28,13 @@
       "aim_recoil_pitch_deg": 0.8,
       "aim_recoil_yaw_deg": 0.25,
       "kill_reward": 300,
-      "description": "Стартовый пистолет. Полуавтомат, точен в голову (×3)."
+      "description": "Стартовый пистолет. Полуавтомат, точен в голову (×3).",
+      "sound": {
+        "profile": "pistol",
+        "shell": "pistol",
+        "loudness_db": -3.0,
+        "pitch": 1.0
+      }
     },
     "smg": {
       "id": "smg",
@@ -56,7 +62,13 @@
       "aim_recoil_pitch_deg": 0.4,
       "aim_recoil_yaw_deg": 0.28,
       "kill_reward": 300,
-      "description": "Скорострельный, небольшой урон, дёшевый."
+      "description": "Скорострельный, небольшой урон, дёшевый.",
+      "sound": {
+        "profile": "smg",
+        "shell": "smg",
+        "loudness_db": -7.0,
+        "pitch": 1.0
+      }
     },
     "shotgun": {
       "id": "shotgun",
@@ -84,7 +96,13 @@
       "aim_recoil_pitch_deg": 3.0,
       "aim_recoil_yaw_deg": 0.6,
       "kill_reward": 600,
-      "description": "Дробь 8×12 в упор, разброс, медленная перезарядка."
+      "description": "Дробь 8×12 в упор, разброс, медленная перезарядка.",
+      "sound": {
+        "profile": "shotgun",
+        "shell": "shotgun",
+        "loudness_db": 1.5,
+        "pitch": 1.0
+      }
     },
     "rifle": {
       "id": "rifle",
@@ -112,7 +130,13 @@
       "aim_recoil_pitch_deg": 0.65,
       "aim_recoil_yaw_deg": 0.28,
       "kill_reward": 300,
-      "description": "Универсальная штурмовая винтовка."
+      "description": "Универсальная штурмовая винтовка.",
+      "sound": {
+        "profile": "rifle",
+        "shell": "rifle",
+        "loudness_db": 0.5,
+        "pitch": 1.0
+      }
     },
     "sniper": {
       "id": "sniper",
@@ -140,7 +164,13 @@
       "aim_recoil_pitch_deg": 3.2,
       "aim_recoil_yaw_deg": 0.5,
       "kill_reward": 300,
-      "description": "80 урона в корпус, 240 в голову — почти ваншот."
+      "description": "80 урона в корпус, 240 в голову — почти ваншот.",
+      "sound": {
+        "profile": "sniper",
+        "shell": "sniper",
+        "loudness_db": 2.0,
+        "pitch": 1.0
+      }
     }
   }
 }

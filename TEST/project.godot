@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+config/name="Karl Marx Square - Building Contours"
+run/main_scene="res://KarlMarxSquare.tscn"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.035, 0.055, 0.065, 1)

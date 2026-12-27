@@ -62,6 +62,10 @@ func _process(delta: float) -> void:
 func show_hit_marker() -> void:
 	_hit_time_left = hit_duration
 	queue_redraw()
+	# Звук хитмаркера — при попадании по мишени (тир) или по игроку (дезматч).
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("play_hitmarker"):
+		sfx.play_hitmarker()
 
 
 func _draw() -> void:

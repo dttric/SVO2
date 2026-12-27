@@ -138,12 +138,16 @@ func _physics_process(delta: float) -> void:
 		_head.rotation.x = _target_pitch * 0.5
 
 
-## Показывает вспышку и трассер выстрела удалённого игрока.
-func play_fire_fx(origin: Vector3, end_point: Vector3) -> void:
+## Показывает вспышку и трассер выстрела удалённого игрока и проигрывает
+## 3D-звук выстрела его оружия в точке дула.
+func play_fire_fx(origin: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
 	if _flash_light != null:
 		_flash_light.visible = true
 		_flash_timer = 0.06
 	_spawn_tracer(origin, end_point)
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("play_gunshot_3d"):
+		sfx.play_gunshot_3d(weapon_id, origin)
 
 
 func _spawn_tracer(from: Vector3, to: Vector3) -> void:

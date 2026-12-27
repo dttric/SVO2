@@ -2,20 +2,19 @@ extends CanvasLayer
 
 ## HUD дезматча: прицел, HP и состояние частей тела с дебаффами, деньги,
 ## оружие/патроны, таблица счёта, килл-фид, экраны смерти/конца матча и
-## магазин оружия в стиле CS2 (открывается по B). Интерфейс строится кодом.
+## колесо бесплатного выбора оружия (открывается по B). Интерфейс строится кодом.
 
 signal buy_requested(weapon_id: String)
-signal sell_requested
 signal close_shop_requested
 signal leave_requested
 
 const UIStyle = preload("res://scripts/ui_style.gd")
-const WeaponData = preload("res://scripts/weapon_data.gd")
 const DM_RULES = preload("res://scripts/deathmatch_rules.gd")
 const CROSSHAIR_SCRIPT = preload("res://scripts/crosshair.gd")
 const HP_INDICATOR = preload("res://scripts/hp_indicator.gd")
 const DEBUFF_CHIP = preload("res://scripts/debuff_chip.gd")
 const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
+const WEAPON_WHEEL = preload("res://scripts/weapon_wheel.gd")
 
 @export var player_path: NodePath = ^"../Player"
 
@@ -32,13 +31,7 @@ var _ammo_counter: Control
 var _hint_label: Label
 var _respawn_label: Label
 
-var _shop_root: Control
-var _shop_money_label: Label
-var _shop_status_label: Label
-var _shop_slots_label: Label
-var _buy_buttons: Dictionary = {}
-var _buy_price_labels: Dictionary = {}
-var _sell_btn: Button
+var _weapon_wheel: Control
 
 var _death_root: Control
 var _death_title: Label
@@ -59,7 +52,7 @@ func _ready() -> void:
 	_build_crosshair()
 	_build_hud()
 	_build_health_widget()
-	_build_shop()
+	_build_weapon_wheel()
 	_build_death_overlay()
 	_build_end_overlay()
 
@@ -195,7 +188,7 @@ func _build_hud() -> void:
 	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
 	_ammo_counter.offset_bottom = -60.0
 
-	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — магазин   1/2/3 — оружие   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
+	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — панель оружия (1–5 / клик / колесо мыши)   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
 	_hint_label.position = Vector2(28, 690)
 	_hint_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_hint_label.position = Vector2(24, -30)
@@ -208,114 +201,22 @@ func _build_hud() -> void:
 	add_child(_respawn_label)
 
 
-func _build_shop() -> void:
-	_shop_root = Control.new()
-	_shop_root.mouse_filter = Control.MOUSE_FILTER_STOP
-	_shop_root.visible = false
-	add_child(_shop_root)
-	_shop_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+func _build_weapon_wheel() -> void:
+	_weapon_wheel = WEAPON_WHEEL.new()
+	_weapon_wheel.name = "WeaponWheel"
+	add_child(_weapon_wheel)
+	_weapon_wheel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_weapon_wheel.visible = false
+	_weapon_wheel.weapon_selected.connect(_on_wheel_weapon_selected)
+	_weapon_wheel.close_requested.connect(_on_wheel_close_requested)
 
-	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.012, 0.015, 0.62)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	_shop_root.add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var center := CenterContainer.new()
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_shop_root.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+func _on_wheel_weapon_selected(weapon_id: String) -> void:
+	buy_requested.emit(weapon_id)
 
-	var panel := PanelContainer.new()
-	UIStyle.style_panel(panel)
-	panel.custom_minimum_size = Vector2(1040, 0)
-	center.add_child(panel)
 
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	panel.add_child(box)
-
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	box.add_child(header)
-	var title := Label.new()
-	title.text = "МАГАЗИН ОРУЖИЯ"
-	UIStyle.style_title(title, 26, UIStyle.COLOR_ACCENT)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
-	_shop_money_label = Label.new()
-	_shop_money_label.text = "$0"
-	UIStyle.style_label(_shop_money_label, 24, Color(0.7, 0.9, 0.55))
-	header.add_child(_shop_money_label)
-
-	_shop_status_label = Label.new()
-	_shop_status_label.text = ""
-	UIStyle.style_label(_shop_status_label, 14, UIStyle.COLOR_TEXT_DIM)
-	box.add_child(_shop_status_label)
-
-	var sep := ColorRect.new()
-	sep.color = Color(0.28, 0.26, 0.22, 1.0)
-	sep.custom_minimum_size = Vector2(0, 2)
-	box.add_child(sep)
-
-	var current_category := ""
-	for weapon_id in WeaponData.get_order():
-		var data: Dictionary = WeaponData.get_weapon(weapon_id)
-		if str(data["category"]) != current_category:
-			current_category = str(data["category"])
-			var cat_label := Label.new()
-			cat_label.text = current_category
-			UIStyle.style_label(cat_label, 13, UIStyle.COLOR_ACCENT)
-			box.add_child(cat_label)
-
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		box.add_child(row)
-		var name_label := Label.new()
-		name_label.text = str(data["name"])
-		name_label.custom_minimum_size = Vector2(215, 0)
-		UIStyle.style_label(name_label, 16, UIStyle.COLOR_TEXT)
-		row.add_child(name_label)
-		var stats_label := Label.new()
-		stats_label.text = WeaponData.format_stats(data)
-		stats_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UIStyle.style_label(stats_label, 13, UIStyle.COLOR_TEXT_DIM)
-		row.add_child(stats_label)
-		var price_label := Label.new()
-		price_label.text = "$%d" % int(data["price"])
-		price_label.custom_minimum_size = Vector2(64, 0)
-		price_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		UIStyle.style_label(price_label, 16, Color(0.7, 0.9, 0.55))
-		row.add_child(price_label)
-		var buy_btn := Button.new()
-		buy_btn.text = "КУПИТЬ"
-		buy_btn.custom_minimum_size = Vector2(140, 38)
-		UIStyle.style_button(buy_btn, 15, HORIZONTAL_ALIGNMENT_CENTER)
-		buy_btn.pressed.connect(_on_buy_pressed.bind(weapon_id))
-		row.add_child(buy_btn)
-		_buy_buttons[weapon_id] = buy_btn
-		_buy_price_labels[weapon_id] = price_label
-
-	box.add_child(_spacer(4))
-	var footer := HBoxContainer.new()
-	footer.add_theme_constant_override("separation", 10)
-	box.add_child(footer)
-	_shop_slots_label = Label.new()
-	_shop_slots_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UIStyle.style_label(_shop_slots_label, 15, UIStyle.COLOR_TEXT)
-	footer.add_child(_shop_slots_label)
-	_sell_btn = Button.new()
-	_sell_btn.text = "ПРОДАТЬ ТЕКУЩЕЕ (50%)"
-	_sell_btn.custom_minimum_size = Vector2(250, 40)
-	UIStyle.style_button(_sell_btn, 15, HORIZONTAL_ALIGNMENT_CENTER)
-	_sell_btn.pressed.connect(func() -> void: sell_requested.emit())
-	footer.add_child(_sell_btn)
-	var close_btn := Button.new()
-	close_btn.text = "ЗАКРЫТЬ [B]"
-	close_btn.custom_minimum_size = Vector2(160, 40)
-	UIStyle.style_button(close_btn, 15, HORIZONTAL_ALIGNMENT_CENTER)
-	close_btn.pressed.connect(func() -> void: close_shop_requested.emit())
-	footer.add_child(close_btn)
+func _on_wheel_close_requested() -> void:
+	close_shop_requested.emit()
 
 
 func _build_death_overlay() -> void:
@@ -409,10 +310,6 @@ func _spacer(height: float) -> Control:
 	return spacer
 
 
-func _on_buy_pressed(weapon_id: String) -> void:
-	buy_requested.emit(weapon_id)
-
-
 func flash_hit_marker() -> void:
 	if _crosshair != null and _crosshair.has_method("show_hit_marker"):
 		_crosshair.show_hit_marker()
@@ -476,10 +373,16 @@ func set_scene_state(state: Dictionary) -> void:
 		var t := maxf(float(state.get("respawn_time_left", 0.0)), 0.0)
 		_death_sub.text = "ВОЗРОЖДЕНИЕ ЧЕРЕЗ %.1f с" % t
 
-	# Магазин.
-	_shop_root.visible = shop_open and not match_ended
-	if shop_open and not match_ended:
-		_refresh_shop(state)
+	# Колесо выбора оружия (B): показать/скрыть; выбор обрабатывает сцена.
+	var wheel_visible := shop_open and not match_ended
+	if _weapon_wheel != null:
+		if wheel_visible:
+			if not _weapon_wheel.is_open():
+				_weapon_wheel.open(str(state.get("weapon_id", "pistol")))
+			else:
+				_weapon_wheel.set_current(str(state.get("weapon_id", "pistol")))
+		elif _weapon_wheel.is_open():
+			_weapon_wheel.close()
 
 	# Конец матча.
 	_end_root.visible = match_ended
@@ -491,77 +394,6 @@ func set_scene_state(state: Dictionary) -> void:
 	# Во время конца матча прячем лишние элементы.
 	if match_ended:
 		_death_root.visible = false
-
-
-func _refresh_shop(state: Dictionary) -> void:
-	var money := int(state.get("money", 0))
-	var can_buy := bool(state.get("can_buy", false))
-	var buy_time := maxf(float(state.get("buy_time_left", 0.0)), 0.0)
-	var in_zone := bool(state.get("in_buy_zone", false))
-	var loadout: Dictionary = state.get("loadout", {})
-	var current_id := str(state.get("weapon_id", "pistol"))
-	_shop_money_label.text = "$%d" % money
-	if can_buy:
-		_shop_status_label.text = "ЗОНА ЗАКУПКИ АКТИВНА · ОСТАЛОСЬ %.1f с (B / Esc — закрыть)" % buy_time
-		_shop_status_label.modulate = Color(0.7, 0.9, 0.55)
-	elif not in_zone:
-		_shop_status_label.text = "ВНЕ ЗОНЫ ЗАКУПКИ · ВЕРНИТЕСЬ К ТОЧКЕ СПАВНА (%.1f с)" % buy_time
-		_shop_status_label.modulate = Color(0.9, 0.6, 0.4)
-	elif buy_time <= 0.0:
-		_shop_status_label.text = "ВРЕМЯ ЗАКУПКИ ИСТЕКЛО (20 с после респавна)"
-		_shop_status_label.modulate = Color(0.9, 0.5, 0.35)
-	else:
-		_shop_status_label.text = ""
-	var primary_id := str(loadout.get("primary", ""))
-	var secondary_id := str(loadout.get("secondary", "pistol"))
-	var third_id := str(loadout.get("third", ""))
-	var primary_name := "—" if primary_id == "" else str(WeaponData.get_weapon(primary_id)["name"])
-	var secondary_name := str(WeaponData.get_weapon(secondary_id)["name"])
-	var third_name := "—" if third_id == "" else str(WeaponData.get_weapon(third_id)["name"])
-	_shop_slots_label.text = "СЕЙЧАС: %s  ·  1: %s  ·  2: %s  ·  3: %s" % [
-		WeaponData.get_weapon(current_id)["name"],
-		primary_name,
-		secondary_name,
-		third_name,
-	]
-	var both_primary_full := primary_id != "" and third_id != ""
-	for weapon_id in WeaponData.get_order():
-		var data: Dictionary = WeaponData.get_weapon(weapon_id)
-		var btn: Button = _buy_buttons[weapon_id]
-		var price := int(data["price"])
-		var already := weapon_id == "pistol" or primary_id == weapon_id or third_id == weapon_id
-		var affordable := money >= price
-		if weapon_id == "pistol":
-			btn.text = "СТАРТОВОЕ"
-			btn.disabled = true
-		elif already:
-			btn.text = "КУПЛЕНО"
-			btn.disabled = true
-		elif not can_buy:
-			btn.text = "НЕДОСТУПНО"
-			btn.disabled = true
-		elif not affordable:
-			btn.text = "НЕ ХВАТАЕТ $%d" % (price - money)
-			btn.disabled = true
-		else:
-			btn.text = "ЗАМЕНИТЬ" if both_primary_full else "КУПИТЬ"
-			btn.disabled = false
-	var current_slot := str(state.get("current_slot", "secondary"))
-	var sell_slot := ""
-	if current_slot != "secondary" and str(loadout.get(current_slot, "")) != "":
-		sell_slot = current_slot
-	elif primary_id != "":
-		sell_slot = "primary"
-	elif third_id != "":
-		sell_slot = "third"
-	if sell_slot == "" or not can_buy:
-		_sell_btn.disabled = true
-		_sell_btn.text = "ПРОДАТЬ ТЕКУЩЕЕ (50%)"
-	else:
-		var sell_id := str(loadout.get(sell_slot, ""))
-		var sell_data: Dictionary = WeaponData.get_weapon(sell_id)
-		_sell_btn.disabled = int(sell_data["price"]) <= 0
-		_sell_btn.text = "ПРОДАТЬ %s ($%d)" % [str(sell_data["name"]), int(sell_data["price"]) / 2]
 
 
 func _format_scoreboard(state: Dictionary) -> String:

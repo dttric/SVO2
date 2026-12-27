@@ -19,6 +19,7 @@ const FALLBACK_WEAPONS := {
 		"reload_time": 1.4, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.16,
 		"recoil_back": 0.6, "camera_recoil": 0.32, "aim_recoil_pitch_deg": 0.8, "aim_recoil_yaw_deg": 0.25, "kill_reward": 300,
 		"description": "Стартовый пистолет. Точен в голову (×3).",
+		"sound": {"profile": "pistol", "shell": "pistol", "loudness_db": -3.0, "pitch": 1.0},
 	},
 	"smg": {
 		"name": "ПП «Вектор»", "category": "ПИСТОЛЕТЫ-ПУЛЕМЁТЫ", "slot": "primary", "price": 800,
@@ -28,6 +29,7 @@ const FALLBACK_WEAPONS := {
 		"reload_time": 2.2, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.2,
 		"recoil_back": 0.65, "camera_recoil": 0.36, "aim_recoil_pitch_deg": 0.4, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
 		"description": "Скорострельный, небольшой урон, дёшевый.",
+		"sound": {"profile": "smg", "shell": "smg", "loudness_db": -7.0, "pitch": 1.0},
 	},
 	"shotgun": {
 		"name": "Дробовик «Кулак»", "category": "ДРОБОВИКИ", "slot": "primary", "price": 1000,
@@ -37,6 +39,7 @@ const FALLBACK_WEAPONS := {
 		"reload_time": 2.6, "chamber": false, "recoil_pitch": 1.6, "recoil_yaw": 0.35,
 		"recoil_back": 1.4, "camera_recoil": 0.9, "aim_recoil_pitch_deg": 3.0, "aim_recoil_yaw_deg": 0.6, "kill_reward": 600,
 		"description": "Дробь 8×12 в упор, разброс, медленная перезарядка.",
+		"sound": {"profile": "shotgun", "shell": "shotgun", "loudness_db": 1.5, "pitch": 1.0},
 	},
 	"rifle": {
 		"name": "Винтовка АК", "category": "ВИНТОВКИ", "slot": "primary", "price": 1600,
@@ -46,6 +49,7 @@ const FALLBACK_WEAPONS := {
 		"reload_time": 2.0, "chamber": true, "recoil_pitch": 0.85, "recoil_yaw": 0.22,
 		"recoil_back": 0.9, "camera_recoil": 0.55, "aim_recoil_pitch_deg": 0.65, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
 		"description": "Универсальная штурмовая винтовка.",
+		"sound": {"profile": "rifle", "shell": "rifle", "loudness_db": 0.5, "pitch": 1.0},
 	},
 	"sniper": {
 		"name": "Снайперка СВ", "category": "СНАЙПЕРСКИЕ ВИНТОВКИ", "slot": "primary", "price": 2400,
@@ -55,6 +59,7 @@ const FALLBACK_WEAPONS := {
 		"reload_time": 2.8, "chamber": true, "recoil_pitch": 2.4, "recoil_yaw": 0.4,
 		"recoil_back": 1.9, "camera_recoil": 1.3, "aim_recoil_pitch_deg": 3.2, "aim_recoil_yaw_deg": 0.5, "kill_reward": 300,
 		"description": "80 урона в корпус, 240 в голову — почти ваншот.",
+		"sound": {"profile": "sniper", "shell": "sniper", "loudness_db": 2.0, "pitch": 1.0},
 	},
 }
 
@@ -127,6 +132,8 @@ static func _normalize(id: String, entry: Dictionary) -> Dictionary:
 	w["aim_recoil_yaw_deg"] = maxf(float(w.get("aim_recoil_yaw_deg", 0.25)), 0.0)
 	w["kill_reward"] = int(w.get("kill_reward", 300))
 	w["description"] = str(w.get("description", ""))
+	var sound = w.get("sound", {})
+	w["sound"] = sound.duplicate(true) if sound is Dictionary else {}
 	return w
 
 

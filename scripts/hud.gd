@@ -1,10 +1,14 @@
 extends CanvasLayer
 
-## HUD: счёт за попадания, режим прицеливания, патроны, хит-маркер и подсказки.
-## Слушает сигналы игрока (target_hit, aim_mode_changed) и оружия
-## (ammo_changed, reload_started, reload_finished).
+## HUD стрельбища: счёт, режим прицеливания, счётчик патронов, хит-маркер,
+## сетевой счёт и колесо выбора оружия (открывается по B, скрывается после
+## выбора оружия; клавиши 1–5 и колесо мыши работают и без открытия колеса).
 
+const WEAPON_WHEEL := preload("res://scripts/weapon_wheel.gd")
 const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
+
+signal weapon_wheel_selected(weapon_id: String)
+signal weapon_wheel_close_requested
 
 @export var player_path: NodePath = ^"../Player"
 
@@ -20,10 +24,12 @@ var _ammo_current: int = 0
 var _ammo_reserve: int = 0
 var _weapon_reloading: bool = false
 var _weapon_name: String = "Винтовка АК"
+var _weapon_wheel: Control
 
 
 func _ready() -> void:
 	_build_ammo_counter()
+	_build_weapon_wheel()
 	var player := get_node_or_null(player_path)
 	if player != null:
 		if player.has_signal("target_hit"):
@@ -81,6 +87,45 @@ func _build_ammo_counter() -> void:
 	_ammo_counter.offset_right = -24.0
 	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
 	_ammo_counter.offset_bottom = -60.0
+
+
+# --- Колесо выбора оружия (B) ---
+
+func _build_weapon_wheel() -> void:
+	_weapon_wheel = WEAPON_WHEEL.new()
+	_weapon_wheel.name = "WeaponWheel"
+	add_child(_weapon_wheel)
+	_weapon_wheel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_weapon_wheel.visible = false
+	_weapon_wheel.weapon_selected.connect(_on_wheel_weapon_selected)
+	_weapon_wheel.close_requested.connect(_on_wheel_close_requested)
+
+
+func _on_wheel_weapon_selected(weapon_id: String) -> void:
+	weapon_wheel_selected.emit(weapon_id)
+
+
+func _on_wheel_close_requested() -> void:
+	weapon_wheel_close_requested.emit()
+
+
+func open_weapon_wheel(current_weapon_id: String) -> void:
+	if _weapon_wheel != null:
+		_weapon_wheel.open(current_weapon_id)
+
+
+func close_weapon_wheel() -> void:
+	if _weapon_wheel != null:
+		_weapon_wheel.close()
+
+
+func set_weapon_wheel_current(weapon_id: String) -> void:
+	if _weapon_wheel != null and _weapon_wheel.has_method("set_current"):
+		_weapon_wheel.set_current(weapon_id)
+
+
+func is_weapon_wheel_open() -> bool:
+	return _weapon_wheel != null and _weapon_wheel.is_open()
 
 
 # --- Патроны и перезарядка ---

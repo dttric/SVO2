@@ -23,6 +23,9 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("set_environment"):
+		sfx.set_environment("menu")
 	_online = get_node_or_null("/root/Online")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_background()
@@ -112,6 +115,7 @@ func _build_menu() -> void:
 
 	_play_button = _make_button("СТРЕЛЬБИЩЕ", _on_play_pressed)
 	_menu_box.add_child(_play_button)
+	_menu_box.add_child(_make_button("ДЕЗМАТЧ (СОЛО)", _on_solo_deathmatch_pressed))
 	_menu_box.add_child(_make_button("СЕТЕВАЯ ИГРА", _open_network))
 	_menu_box.add_child(_make_button("НАСТРОЙКИ", _open_settings))
 	_menu_box.add_child(_make_button("ВЫХОД", _on_quit_pressed))
@@ -213,11 +217,21 @@ func _leave_if_online() -> void:
 
 func _on_play_pressed() -> void:
 	await _leave_if_online()
-	# Одиночный режим — только стрельбище.
+	# Одиночный режим — стрельбище.
 	if _online != null:
 		_online.current_mode = 0
 		_online.game_mode = 0
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
+
+
+## Одиночный дезматч (локальная песочница) без EOS и сетевой панели:
+## сразу запускаем сцену дезматча, Online остаётся offline (in_lobby = false).
+func _on_solo_deathmatch_pressed() -> void:
+	await _leave_if_online()
+	if _online != null:
+		_online.current_mode = 1
+		_online.game_mode = 1
+	get_tree().change_scene_to_file("res://scenes/deathmatch.tscn")
 
 
 func _on_quit_pressed() -> void:
