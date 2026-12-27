@@ -8,8 +8,8 @@ extends Node3D
 ##  1) Free-Aim / Deadzone: отдаёт контроллеру параметры мёртвой зоны,
 ##     чувствительности и скорости доворота камеры; выравнивает оружие по
 ##     линии взгляда в ADS;
-##  2) одна поза прицеливания — коллиматор (ADS), наводка в ADS такая же,
-##     как от бедра (общий Free-Aim); плюс пружинные анимации наклонов Q/E;
+##  2) ADS — это только зум (сужение FOV) и небольшое уменьшение разброса:
+##     поза оружия и Free-Aim-наводка те же, что от бедра; плюс наклоны Q/E;
 ##  3) пружинная инерция: sway от мыши, покачивание, отдача и наклоны с overshoot;
 ##  4) увод от стен: sphere trace от плеча к дулу, оттягивание и подъём ствола;
 ##  5) выстрел строго по физическому вектору ствола (Muzzle Forward -Z),
@@ -43,9 +43,6 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export_group("Позы (в пространстве камеры)")
 @export var hip_position: Vector3 = Vector3(0.20, -0.18, -0.30)
 @export var hip_rotation_degrees: Vector3 = Vector3(0.0, 0.0, -6.0)
-## Прицел: коллиматор; поза та же, что и в hip, но ближе к центру кадра.
-@export var ads_classic_position: Vector3 = Vector3(0.0, -0.10, -0.235)
-@export var ads_classic_rotation_degrees: Vector3 = Vector3.ZERO
 
 @export_group("Free-Aim / Deadzone")
 ## Пределы мёртвой зоны в градусах: (yaw, pitch).
@@ -57,6 +54,8 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var camera_follow_speed_hip: float = 12.0
 @export var ads_in_speed: float = 30.0
 @export var ads_out_speed: float = 24.0
+## Во сколько раз ADS уменьшает дополнительный разброс от бедра (1.0 — не уменьшает).
+@export var ads_spread_multiplier: float = 0.6
 ## Скорость слежения оружия (и прицела) за мышью внутри Free-Aim, 1/с.
 ## Меньше — оружие перемещается медленнее/плавнее; камера при этом не двигается.
 @export var weapon_aim_follow_speed: float = 16.0
@@ -79,7 +78,6 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var sway_pos_x_per_px_s: float = 0.000002
 @export var sway_pos_y_per_px_s: float = 0.0000015
 @export var sway_max_pos: float = 0.012
-@export var ads_sway_multiplier: float = 0.3
 @export var breathing_angle_deg: float = 0.15
 @export var breathing_pos: float = 0.0012
 
@@ -88,7 +86,6 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var bob_pos_y: float = 0.014
 @export var bob_roll_deg: float = 1.6
 @export var bob_yaw_deg: float = 0.9
-@export var ads_bob_multiplier: float = 0.22
 
 @export_group("Отдача")
 @export var fire_rate: float = 8.0
@@ -139,7 +136,6 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export_range(0.0, 1.0) var tracer_start_alpha: float = 0.85
 
 @export_group("ЛЦУ и фонарик")
-@export var laser_enabled_in_ads: bool = true
 @export var laser_max_range: float = 60.0
 @export var laser_beam_width: float = 0.012
 
@@ -183,7 +179,6 @@ const MUZZLE_FLASH_DURATION: float = 0.05
 var _camera: Camera3D
 var _player: Node
 var _hip_rot: Vector3
-var _ads_classic_rot: Vector3
 var _lean_anim: float = 0.0
 var _lean_vel: float = 0.0
 var _smoothed_local_yaw: float = 0.0
@@ -229,7 +224,6 @@ func _ready() -> void:
 	_player = _camera.get_parent() if _camera != null else null
 
 	_hip_rot = _to_radians(hip_rotation_degrees)
-	_ads_classic_rot = _to_radians(ads_classic_rotation_degrees)
 
 	_wall_shape = SphereShape3D.new()
 	_wall_shape.radius = wall_probe_radius
@@ -317,8 +311,8 @@ func clear_motion_buffer() -> void:
 	_mouse_motion_buffer = Vector2.ZERO
 
 
-## Наводка в ADS такая же, как от бедра: те же мёртвая зона, чувствительность
-## и скорость доворота камеры; оружие не прибито к оси камеры.
+## ADS — только зум: наводка, мёртвая зона, чувствительность, скорость
+## доворота камеры и поза оружия полностью совпадают с hip.
 func get_deadzone_radians() -> Vector2:
 	return Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
 
@@ -632,9 +626,9 @@ func _eject_casing() -> void:
 	var up := cam_xf.basis.y
 	var forward := -cam_xf.basis.z
 	# Точка выброса в пространстве камеры: справа от оружия, чуть ниже и впереди.
-	var side := lerpf(0.17, 0.06, ads_blend)
-	var lift := lerpf(-0.13, -0.065, ads_blend)
-	var ahead := lerpf(0.33, 0.27, ads_blend)
+	var side := 0.17
+	var lift := -0.13
+	var ahead := 0.33
 	var pos := cam_xf.origin + right * side + up * lift + forward * ahead
 	# Скорость: вправо, вверх и немного назад (к стрелку), плюс инерция игрока.
 	var local_velocity := Vector3(randf_range(1.5, 2.3), randf_range(0.9, 1.5), randf_range(0.05, 0.45))
@@ -715,19 +709,18 @@ func _update_sway(delta: float) -> void:
 	var mouse_velocity := _mouse_motion_buffer / delta
 	_mouse_motion_buffer = Vector2.ZERO
 
-	var ads_damp := lerpf(1.0, ads_sway_multiplier, ads_blend)
 	var max_angle := deg_to_rad(sway_max_angle_deg)
 
 	var target_rot := Vector3(
 		clampf(mouse_velocity.y * sway_pitch_per_px_s, -max_angle, max_angle),
 		clampf(mouse_velocity.x * sway_yaw_per_px_s, -max_angle, max_angle),
 		clampf(mouse_velocity.x * sway_roll_per_px_s, -max_angle * 0.8, max_angle * 0.8)
-	) * ads_damp
+	)
 
 	var target_pos := Vector2(
 		clampf(-mouse_velocity.x * sway_pos_x_per_px_s, -sway_max_pos, sway_max_pos),
 		clampf(-mouse_velocity.y * sway_pos_y_per_px_s, -sway_max_pos, sway_max_pos)
-	) * ads_damp
+	)
 
 	var damping := 2.0 * sway_damping_ratio * sqrt(sway_stiffness)
 	var decay := exp(-damping * delta)
@@ -788,13 +781,13 @@ func _update_pose_and_transform(delta: float) -> void:
 	var local_aim_yaw := _smoothed_local_yaw
 	var local_aim_pitch := _smoothed_local_pitch
 
-	# Поза: hip -> ADS (коллиматор); наводка в обоих режимах одинаковая.
-	var pose_pos := hip_position.lerp(ads_classic_position, ads_blend)
-	var pose_rot := _hip_rot.lerp(_ads_classic_rot, ads_blend)
+	# ADS не меняет позу оружия: поза и наводка всегда как от бедра.
+	var pose_pos := hip_position
+	var pose_rot := _hip_rot
 	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0)
 
 	# Дыхание: едва заметное покачивание в покое.
-	var breath_gain := 1.0 - ads_blend * 0.5
+	var breath_gain := 1.0
 	var breath_angle := deg_to_rad(breathing_angle_deg) * breath_gain
 	var breath_rot := Vector3(
 		sin(_time * 1.3) * 0.6,
@@ -808,7 +801,6 @@ func _update_pose_and_transform(delta: float) -> void:
 	var grounded: bool = _player.is_on_floor()
 	var gain := clampf(speed / maxf(_player.walk_speed, 0.01), 0.0, 1.7) if grounded else 0.0
 	gain *= 1.45 if _player.is_sprinting else 1.0
-	gain *= lerpf(1.0, ads_bob_multiplier, ads_blend)
 	var phase: float = _player.step_phase + PI * 0.5
 	var bob_pos := Vector3(sin(phase) * bob_pos_x, -absf(sin(phase)) * bob_pos_y, 0.0) * gain
 	var bob_rot := Vector3(
@@ -1001,21 +993,18 @@ func _apply_aim_recoil() -> void:
 	_player.aim_yaw = wrapf(float(_player.aim_yaw) + yaw_delta, -PI, PI)
 
 
-## Дополнительный разброс от бедра (градусы): чем меньше ADS и чем быстрее
-## движение/в воздухе, тем сложнее попасть. В полном ADS бонус = 0.
+## Дополнительный разброс от бедра (градусы): зависит от движения/воздуха.
+## В ADS он лишь слегка уменьшается (ads_spread_multiplier), а не обнуляется.
 func _get_current_spread_bonus() -> float:
-	var hip_factor := clampf(1.0 - ads_blend, 0.0, 1.0)
-	var bonus := 0.0
-	if hip_factor > 0.001:
-		bonus = current_hip_spread
-		if _player != null:
-			var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
-			var walk := maxf(float(_player.walk_speed), 0.01)
-			bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
-			if not _player.is_on_floor():
-				bonus += current_air_spread
-		bonus *= hip_factor
-	# Травма головы добавляет разброс даже в полном ADS.
+	var bonus := current_hip_spread
+	if _player != null:
+		var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+		var walk := maxf(float(_player.walk_speed), 0.01)
+		bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
+		if not _player.is_on_floor():
+			bonus += current_air_spread
+	bonus *= lerpf(1.0, clampf(ads_spread_multiplier, 0.0, 1.0), ads_blend)
+	# Травма головы добавляет разброс даже в ADS.
 	bonus += DEBUFF_DATA.head_spread_deg() * _get_head_trauma_fraction()
 	return maxf(bonus, 0.0)
 
@@ -1070,39 +1059,11 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	tween.chain().tween_callback(tracer.queue_free)
 
 
-## ЛЦУ и фонарик включаются при прицеливании (ADS).
+## В режиме «ADS-зум» ЛЦУ и фонарик не включаются (поза и поведение как от бедра).
 func _update_laser_and_light() -> void:
-	var tactical_active := laser_enabled_in_ads and ads_blend > 0.5
-	flashlight.visible = tactical_active
-	if not tactical_active:
+	if flashlight != null:
+		flashlight.visible = false
+	if laser_beam != null:
 		laser_beam.visible = false
+	if laser_dot != null:
 		laser_dot.visible = false
-		return
-
-	var origin: Vector3 = laser_origin.global_position
-	var direction: Vector3 = -laser_origin.global_transform.basis.z.normalized()
-	var end := origin + direction * laser_max_range
-	var query := PhysicsRayQueryParameters3D.create(origin, end)
-	query.exclude = [_player.get_rid()]
-	query.collide_with_areas = false
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-
-	var hit_position := end
-	var hit_normal := Vector3.ZERO
-	if not hit.is_empty():
-		hit_position = hit["position"]
-		hit_normal = hit["normal"]
-
-	var beam_vector := hit_position - origin
-	var distance := beam_vector.length()
-	if distance > 0.05:
-		var beam_direction := beam_vector / distance
-		var up := Vector3.UP if absf(beam_direction.y) < 0.99 else Vector3.RIGHT
-		var beam_basis := Basis.looking_at(beam_direction, up) * Basis.from_scale(Vector3(laser_beam_width, laser_beam_width, distance))
-		laser_beam.global_transform = Transform3D(beam_basis, (origin + hit_position) * 0.5)
-		laser_beam.visible = true
-	else:
-		laser_beam.visible = false
-
-	laser_dot.global_position = hit_position + hit_normal * 0.01
-	laser_dot.visible = true

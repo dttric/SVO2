@@ -15,7 +15,8 @@ extends Camera3D
 ##  - процедурную тряску (trauma-based camera shake) от шагов, спринта,
 ##    приземления и выстрелов — без искусственной стабилизации;
 ##  - пружинный кик камеры от отдачи;
-##  - FOV: широкий угол в hip, сужение в ADS, небольшой бонус на спринте.
+##  - FOV: широкий угол в hip, зум-сужение в ADS, небольшой бонус на спринте.
+##    ADS — только зум: покачивание, стрейф-наклон и поза не меняются.
 
 @export_group("Сокет камеры")
 ## Позиция объектива в локальных координатах Player: грудь, правое плечо.
@@ -124,7 +125,7 @@ func _physics_process(delta: float) -> void:
 	if player == null:
 		return
 
-	# --- Состояние от оружия: только ADS (режим прицеливания один — коллиматор) ---
+	# --- Состояние от оружия: только зум ADS (поза и движение камеры как в hip) ---
 	var weapon = player.get("weapon")
 	var ads_blend: float = 0.0
 	if weapon != null:
@@ -141,9 +142,8 @@ func _physics_process(delta: float) -> void:
 
 	# --- Наклон при стрейфе (камера чуть уходит в сторону движения) ---
 	var strafe_input: float = player.strafe_input
-	var ads_damp := 1.0 - ads_blend * 0.4
-	_lean_offset = lerpf(_lean_offset, strafe_input * strafe_lean_offset * ads_damp, 1.0 - exp(-lean_smoothing * delta))
-	_lean_roll = lerpf(_lean_roll, -strafe_input * deg_to_rad(strafe_lean_roll_deg) * (1.0 - ads_blend * 0.3), 1.0 - exp(-lean_smoothing * delta))
+	_lean_offset = lerpf(_lean_offset, strafe_input * strafe_lean_offset, 1.0 - exp(-lean_smoothing * delta))
+	_lean_roll = lerpf(_lean_roll, -strafe_input * deg_to_rad(strafe_lean_roll_deg), 1.0 - exp(-lean_smoothing * delta))
 
 	# --- Боевой наклон (Q/E): пружинная анимация бокового смещения и крена ---
 	var target_side_lean := 0.0
@@ -156,7 +156,7 @@ func _physics_process(delta: float) -> void:
 
 	# --- Покачивание при ходьбе (фаза шагов приходит из Player) ---
 	var ground_factor := clampf(horizontal_speed / walk_speed, 0.0, 1.7) if on_floor else 0.0
-	var bob_gain := ground_factor * lerpf(1.0, sprint_bob_multiplier, _sprint_blend) * ads_damp
+	var bob_gain := ground_factor * lerpf(1.0, sprint_bob_multiplier, _sprint_blend)
 	var phase: float = player.step_phase
 	var target_bob := Vector3(
 		sin(phase) * walk_bob_lateral * bob_gain,
@@ -198,7 +198,7 @@ func _physics_process(delta: float) -> void:
 
 	# --- Итоговое положение и поворот объектива ---
 	var cam_pitch: float = player.cam_pitch
-	var bob_pitch := deg_to_rad(walk_bob_roll_deg) * 0.3 * sin(phase * 2.0) * ground_factor * ads_damp
+	var bob_pitch := deg_to_rad(walk_bob_roll_deg) * 0.3 * sin(phase * 2.0) * ground_factor
 	position = rest_offset + Vector3(-_lean_offset + _side_lean * lean_side_offset + _bob_pos.x, _bob_pos.y + _land_offset, 0.0) + pos_shake
 	rotation = Vector3(
 		cam_pitch + _recoil_pitch + pitch_shake + bob_pitch,

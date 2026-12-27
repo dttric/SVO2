@@ -187,7 +187,7 @@ func _on_target_hit(points: int) -> void:
 func _on_aim_mode_changed(_mode: int) -> void:
 	if _mode_label == null:
 		return
-	_mode_label.text = "ПРИЦЕЛ · КОЛЛИМАТОР"
+	_mode_label.text = "ПРИЦЕЛ · ЗУМ"
 	_mode_label.modulate = Color(0.85, 0.83, 0.78)
 
 
