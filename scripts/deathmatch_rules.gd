@@ -5,7 +5,6 @@ extends RefCounted
 
 const KILL_LIMIT: int = 25
 const RESPAWN_DELAY: float = 3.0
-const START_MONEY: int = 1200
 const BUY_TIME: float = 20.0
 const BUY_ZONE_RADIUS: float = 10.0
 

@@ -7,7 +7,7 @@ extends Node3D
 ##  - всё оружие бесплатное: по B открывается колесо выбора оружия (WeaponWheel),
 ##    выбор бесплатно выдаёт ствол и скрывает колесо; слоты 1/2/3;
 ##  - респавн через 3 секунды (таймер ведёт хост), лимит убийств 25;
-##  - HUD dm_hud.gd (HP, части тела, дебаффы, деньги, патроны, таблица, килл-фид).
+##  - HUD dm_hud.gd (HP, части тела, дебаффы, патроны, таблица, килл-фид).
 
 const DM_RULES = preload("res://scripts/deathmatch_rules.gd")
 const WEAPON_DATA = preload("res://scripts/weapon_data.gd")
@@ -26,7 +26,6 @@ var _alive: bool = true
 var _respawn_left: float = 0.0
 var _match_ended: bool = false
 var _winner_id: int = -1
-var _money: int = DM_RULES.START_MONEY
 var _buy_time_left: float = DM_RULES.BUY_TIME
 var _loadout: Dictionary = {"primary": "", "secondary": "pistol", "third": ""}
 var _current_slot: String = "secondary"
@@ -393,9 +392,7 @@ func _on_dm_kill(killer_id: int, victim_id: int, weapon_id: String) -> void:
 	var weapon_name := str(WEAPON_DATA.get_weapon(weapon_id).get("name", weapon_id))
 	var text := "%s  [%s]  %s" % [killer_name, weapon_name, victim_name]
 	if killer_id == _local_id:
-		var reward := int(WEAPON_DATA.get_weapon(weapon_id).get("kill_reward", 300))
-		_money += reward
-		text = "ВЫ УБИЛИ: %s  [%s]  +$%d" % [victim_name, weapon_name, reward]
+		text = "ВЫ УБИЛИ: %s  [%s]" % [victim_name, weapon_name]
 	if hud != null:
 		hud.push_killfeed(text)
 
@@ -491,7 +488,6 @@ func _build_hud_state() -> Dictionary:
 		"leg_slow": leg_slow,
 		"reload_slow": reload_slow,
 		"head_trauma": head_trauma,
-		"money": _money,
 		"weapon_name": str(weapon.current_weapon_name) if weapon != null else "",
 		"weapon_id": str(weapon.current_weapon_id) if weapon != null else "pistol",
 		"ammo": int(weapon.current_ammo) if weapon != null else 0,

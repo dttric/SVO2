@@ -1,6 +1,6 @@
 extends CanvasLayer
 
-## HUD дезматча: прицел, HP и состояние частей тела с дебаффами, деньги,
+## HUD дезматча: прицел, HP и состояние частей тела с дебаффами,
 ## оружие/патроны, таблица счёта, килл-фид, экраны смерти/конца матча и
 ## колесо бесплатного выбора оружия (открывается по B). Интерфейс строится кодом.
 
@@ -27,7 +27,6 @@ var _hp_widget: Control
 var _debuff_box: VBoxContainer
 var _debuff_chips: Dictionary = {}
 var _head_overlay: ColorRect
-var _money_label: Label
 var _ammo_counter: Control
 var _respawn_label: Label
 
@@ -212,10 +211,6 @@ func _build_hud() -> void:
 	_killfeed_label.size = Vector2(352, 140)
 	add_child(_killfeed_label)
 
-	_money_label = _make_label("$0", 26, Color(0.7, 0.9, 0.55), 8)
-	_money_label.position = Vector2(28, 92)
-	add_child(_money_label)
-
 	_ammo_counter = AMMO_COUNTER.new()
 	_ammo_counter.name = "AmmoCounter"
 	add_child(_ammo_counter)
@@ -393,8 +388,7 @@ func set_scene_state(state: Dictionary) -> void:
 		if _head_overlay.visible:
 			(_head_overlay.material as ShaderMaterial).set_shader_parameter("trauma", head_trauma)
 
-	# Деньги, оружие, патроны.
-	_money_label.text = "$%d" % int(state.get("money", 0))
+	# Оружие, патроны.
 	if _ammo_counter != null:
 		_ammo_counter.set_state(
 			str(state.get("weapon_name", "")),

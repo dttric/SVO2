@@ -17,7 +17,7 @@ const FALLBACK_WEAPONS := {
 		"hip_spread_deg": 0.85, "move_spread_deg": 0.9, "air_spread_deg": 2.4, "automatic": false,
 		"head_multiplier": 3.0, "fire_rate": 5.5, "magazine": 12, "reserve": 36,
 		"reload_time": 1.4, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.16,
-		"recoil_back": 0.6, "camera_recoil": 0.32, "aim_recoil_pitch_deg": 0.8, "aim_recoil_yaw_deg": 0.25, "kill_reward": 300,
+		"recoil_back": 0.6, "camera_recoil": 0.32, "aim_recoil_pitch_deg": 0.8, "aim_recoil_yaw_deg": 0.25,
 		"description": "Стартовый пистолет. Точен в голову (×3).",
 		"sound": {"profile": "pistol", "shell": "pistol", "loudness_db": -3.0, "pitch": 1.0},
 	},
@@ -27,7 +27,7 @@ const FALLBACK_WEAPONS := {
 		"hip_spread_deg": 1.15, "move_spread_deg": 1.2, "air_spread_deg": 2.8, "automatic": true,
 		"head_multiplier": 1.7, "fire_rate": 11.0, "magazine": 25, "reserve": 75,
 		"reload_time": 2.2, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.2,
-		"recoil_back": 0.65, "camera_recoil": 0.36, "aim_recoil_pitch_deg": 0.4, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
+		"recoil_back": 0.65, "camera_recoil": 0.36, "aim_recoil_pitch_deg": 0.4, "aim_recoil_yaw_deg": 0.28,
 		"description": "Скорострельный, небольшой урон, дёшевый.",
 		"sound": {"profile": "smg", "shell": "smg", "loudness_db": -7.0, "pitch": 1.0},
 	},
@@ -37,7 +37,7 @@ const FALLBACK_WEAPONS := {
 		"hip_spread_deg": 0.55, "move_spread_deg": 0.8, "air_spread_deg": 2.0, "automatic": true,
 		"head_multiplier": 1.5, "fire_rate": 1.3, "magazine": 6, "reserve": 24,
 		"reload_time": 2.6, "chamber": false, "recoil_pitch": 1.6, "recoil_yaw": 0.35,
-		"recoil_back": 1.4, "camera_recoil": 0.9, "aim_recoil_pitch_deg": 3.0, "aim_recoil_yaw_deg": 0.6, "kill_reward": 600,
+		"recoil_back": 1.4, "camera_recoil": 0.9, "aim_recoil_pitch_deg": 3.0, "aim_recoil_yaw_deg": 0.6,
 		"description": "Дробь 8×12 в упор, разброс, медленная перезарядка.",
 		"sound": {"profile": "shotgun", "shell": "shotgun", "loudness_db": 1.5, "pitch": 1.0},
 	},
@@ -47,7 +47,7 @@ const FALLBACK_WEAPONS := {
 		"hip_spread_deg": 1.05, "move_spread_deg": 1.1, "air_spread_deg": 2.9, "automatic": true,
 		"head_multiplier": 2.5, "fire_rate": 8.0, "magazine": 30, "reserve": 90,
 		"reload_time": 2.0, "chamber": true, "recoil_pitch": 0.85, "recoil_yaw": 0.22,
-		"recoil_back": 0.9, "camera_recoil": 0.55, "aim_recoil_pitch_deg": 0.65, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
+		"recoil_back": 0.9, "camera_recoil": 0.55, "aim_recoil_pitch_deg": 0.65, "aim_recoil_yaw_deg": 0.28,
 		"description": "Универсальная штурмовая винтовка.",
 		"sound": {"profile": "rifle", "shell": "rifle", "loudness_db": 0.5, "pitch": 1.0},
 	},
@@ -57,7 +57,7 @@ const FALLBACK_WEAPONS := {
 		"hip_spread_deg": 2.3, "move_spread_deg": 1.8, "air_spread_deg": 4.5, "automatic": true,
 		"head_multiplier": 3.0, "fire_rate": 0.9, "magazine": 5, "reserve": 20,
 		"reload_time": 2.8, "chamber": true, "recoil_pitch": 2.4, "recoil_yaw": 0.4,
-		"recoil_back": 1.9, "camera_recoil": 1.3, "aim_recoil_pitch_deg": 3.2, "aim_recoil_yaw_deg": 0.5, "kill_reward": 300,
+		"recoil_back": 1.9, "camera_recoil": 1.3, "aim_recoil_pitch_deg": 3.2, "aim_recoil_yaw_deg": 0.5,
 		"description": "80 урона в корпус, 240 в голову — почти ваншот.",
 		"sound": {"profile": "sniper", "shell": "sniper", "loudness_db": 2.0, "pitch": 1.0},
 	},
@@ -130,7 +130,6 @@ static func _normalize(id: String, entry: Dictionary) -> Dictionary:
 	w["camera_recoil"] = float(w.get("camera_recoil", 0.28))
 	w["aim_recoil_pitch_deg"] = maxf(float(w.get("aim_recoil_pitch_deg", 0.6)), 0.0)
 	w["aim_recoil_yaw_deg"] = maxf(float(w.get("aim_recoil_yaw_deg", 0.25)), 0.0)
-	w["kill_reward"] = int(w.get("kill_reward", 300))
 	w["description"] = str(w.get("description", ""))
 	var sound = w.get("sound", {})
 	w["sound"] = sound.duplicate(true) if sound is Dictionary else {}
