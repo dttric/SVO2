@@ -2,6 +2,7 @@ extends RefCounted
 
 ## Загрузчик баланса дебаффов и множителей урона из res://data/debuffs.json.
 ## Редактируйте data/debuffs.json, чтобы менять замедления/множители без правки кода.
+## Множитель урона в голову задаётся у оружия в data/weapons.json (head_multiplier).
 
 const PATH := "res://data/debuffs.json"
 
@@ -13,8 +14,6 @@ const DEFAULTS := {
 	"torso_reload_min": 0.10,
 	"torso_reload_max": 0.40,
 	"part_damage_scale": 100.0,
-	"head_mult_min": 1.5,
-	"head_mult_max": 3.0,
 	"mult_torso": 1.0,
 	"mult_arms": 0.7,
 	"mult_legs": 0.5,
@@ -75,14 +74,6 @@ static func part_damage_scale() -> float:
 	return maxf(value("part_damage_scale"), 0.001)
 
 
-static func head_mult_min() -> float:
-	return value("head_mult_min")
-
-
-static func head_mult_max() -> float:
-	return value("head_mult_max")
-
-
 static func mult_torso() -> float:
 	return value("mult_torso")
 
@@ -95,12 +86,12 @@ static func mult_legs() -> float:
 	return value("mult_legs")
 
 
-## Множитель урона по части тела: голова — из оружия (clamp head_mult_min..head_mult_max),
-## торс / руки / ноги — из data/debuffs.json.
+## Множитель урона по части тела: голова — из оружия (data/weapons.json,
+## предохранитель 1–3), торс / руки / ноги — из data/debuffs.json.
 static func part_multiplier(part: String, head_multiplier: float) -> float:
 	match part:
 		"head":
-			return clampf(head_multiplier, head_mult_min(), head_mult_max())
+			return clampf(head_multiplier, 1.0, 3.0)
 		"arms":
 			return mult_arms()
 		"legs":
