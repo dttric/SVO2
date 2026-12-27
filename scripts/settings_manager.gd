@@ -16,6 +16,7 @@ const DEFAULTS := {
 	"chromatic_aberration": 0.0015,
 	"vignette": 0.7,
 	"film_grain": 0.025,
+	"auto_reload": false,
 	"fullscreen": false,
 }
 

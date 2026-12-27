@@ -160,6 +160,7 @@ var current_weapon_name: String = "Винтовка АК"
 var head_multiplier: float = 2.5
 var current_pellets: int = 1
 var current_spread_deg: float = 0.0
+var current_automatic: bool = true
 var current_hip_spread: float = 0.0
 var current_move_spread: float = 0.0
 var current_air_spread: float = 0.0
@@ -395,6 +396,7 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	head_multiplier = float(data.get("head_multiplier", 2.0))
 	current_pellets = WEAPON_DATA.get_pellets(data)
 	current_spread_deg = float(data.get("spread_deg", 0.0))
+	current_automatic = bool(data.get("automatic", true))
 	current_hip_spread = float(data.get("hip_spread_deg", 0.0))
 	current_move_spread = float(data.get("move_spread_deg", 0.0))
 	current_air_spread = float(data.get("air_spread_deg", 0.0))
@@ -743,17 +745,21 @@ func _update_flash(delta: float) -> void:
 
 func _update_fire(delta: float) -> void:
 	_fire_cooldown = maxf(_fire_cooldown - delta, 0.0)
-	if is_reloading:
+	if is_reloading or _player == null or not _player.input_enabled or _fire_cooldown > 0.0:
 		return
-	if Input.is_action_pressed("shoot") and _player.input_enabled and _fire_cooldown <= 0.0:
-		var fired := fire()
-		if fired:
-			_fire_cooldown = 1.0 / maxf(fire_rate, 0.01)
-			if current_ammo == 0 and auto_reload_on_empty:
-				start_reload()
-		else:
-			# Пустой магазин: щелчок не чаще ~4 раз/с, пока зажата ЛКМ.
-			_fire_cooldown = 0.25
+	# Полуавтомат (пистолет): один выстрел на нажатие; автоматическое оружие
+	# стреляет, пока зажата ЛКМ.
+	var shoot_now := Input.is_action_pressed("shoot") if current_automatic else Input.is_action_just_pressed("shoot")
+	if not shoot_now:
+		return
+	var fired := fire()
+	if fired:
+		_fire_cooldown = 1.0 / maxf(fire_rate, 0.01)
+		if current_ammo == 0 and auto_reload_on_empty:
+			start_reload()
+	else:
+		# Пустой магазин: щелчок не чаще ~4 раз/с.
+		_fire_cooldown = 0.25
 
 
 ## Один выстрел. Луч идёт из дула строго по его физическому Forward (-Z).

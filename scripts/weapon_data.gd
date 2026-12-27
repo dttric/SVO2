@@ -14,7 +14,7 @@ const FALLBACK_WEAPONS := {
 	"pistol": {
 		"name": "Пистолет P-9", "category": "ПИСТОЛЕТЫ", "slot": "secondary", "price": 0,
 		"damage": 18.0, "pellets": 1, "spread_deg": 0.0,
-		"hip_spread_deg": 0.85, "move_spread_deg": 0.9, "air_spread_deg": 2.4,
+		"hip_spread_deg": 1.45, "move_spread_deg": 1.55, "air_spread_deg": 4.1, "automatic": false,
 		"head_multiplier": 3.0, "fire_rate": 5.5, "magazine": 12, "reserve": 36,
 		"reload_time": 1.4, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.16,
 		"recoil_back": 0.6, "camera_recoil": 0.32, "aim_recoil_pitch_deg": 0.8, "aim_recoil_yaw_deg": 0.25, "kill_reward": 300,
@@ -23,7 +23,7 @@ const FALLBACK_WEAPONS := {
 	"smg": {
 		"name": "ПП «Вектор»", "category": "ПИСТОЛЕТЫ-ПУЛЕМЁТЫ", "slot": "primary", "price": 800,
 		"damage": 16.0, "pellets": 1, "spread_deg": 0.0,
-		"hip_spread_deg": 1.15, "move_spread_deg": 1.2, "air_spread_deg": 2.8,
+		"hip_spread_deg": 1.95, "move_spread_deg": 2.05, "air_spread_deg": 4.75, "automatic": true,
 		"head_multiplier": 1.7, "fire_rate": 11.0, "magazine": 25, "reserve": 75,
 		"reload_time": 2.2, "chamber": true, "recoil_pitch": 0.55, "recoil_yaw": 0.2,
 		"recoil_back": 0.65, "camera_recoil": 0.36, "aim_recoil_pitch_deg": 0.4, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
@@ -32,7 +32,7 @@ const FALLBACK_WEAPONS := {
 	"shotgun": {
 		"name": "Дробовик «Кулак»", "category": "ДРОБОВИКИ", "slot": "primary", "price": 1000,
 		"damage": 12.0, "pellets": 8, "spread_deg": 3.4,
-		"hip_spread_deg": 0.55, "move_spread_deg": 0.8, "air_spread_deg": 2.0,
+		"hip_spread_deg": 0.95, "move_spread_deg": 1.35, "air_spread_deg": 3.4, "automatic": true,
 		"head_multiplier": 1.5, "fire_rate": 1.3, "magazine": 6, "reserve": 24,
 		"reload_time": 2.6, "chamber": false, "recoil_pitch": 1.6, "recoil_yaw": 0.35,
 		"recoil_back": 1.4, "camera_recoil": 0.9, "aim_recoil_pitch_deg": 3.0, "aim_recoil_yaw_deg": 0.6, "kill_reward": 600,
@@ -41,7 +41,7 @@ const FALLBACK_WEAPONS := {
 	"rifle": {
 		"name": "Винтовка АК", "category": "ВИНТОВКИ", "slot": "primary", "price": 1600,
 		"damage": 30.0, "pellets": 1, "spread_deg": 0.0,
-		"hip_spread_deg": 1.05, "move_spread_deg": 1.1, "air_spread_deg": 2.9,
+		"hip_spread_deg": 1.8, "move_spread_deg": 1.9, "air_spread_deg": 4.95, "automatic": true,
 		"head_multiplier": 2.5, "fire_rate": 8.0, "magazine": 30, "reserve": 90,
 		"reload_time": 2.0, "chamber": true, "recoil_pitch": 0.85, "recoil_yaw": 0.22,
 		"recoil_back": 0.9, "camera_recoil": 0.55, "aim_recoil_pitch_deg": 0.65, "aim_recoil_yaw_deg": 0.28, "kill_reward": 300,
@@ -50,7 +50,7 @@ const FALLBACK_WEAPONS := {
 	"sniper": {
 		"name": "Снайперка СВ", "category": "СНАЙПЕРСКИЕ ВИНТОВКИ", "slot": "primary", "price": 2400,
 		"damage": 80.0, "pellets": 1, "spread_deg": 0.0,
-		"hip_spread_deg": 2.3, "move_spread_deg": 1.8, "air_spread_deg": 4.5,
+		"hip_spread_deg": 3.9, "move_spread_deg": 3.05, "air_spread_deg": 7.65, "automatic": true,
 		"head_multiplier": 3.0, "fire_rate": 0.9, "magazine": 5, "reserve": 20,
 		"reload_time": 2.8, "chamber": true, "recoil_pitch": 2.4, "recoil_yaw": 0.4,
 		"recoil_back": 1.9, "camera_recoil": 1.3, "aim_recoil_pitch_deg": 3.2, "aim_recoil_yaw_deg": 0.5, "kill_reward": 300,
@@ -112,6 +112,7 @@ static func _normalize(id: String, entry: Dictionary) -> Dictionary:
 	w["hip_spread_deg"] = maxf(float(w.get("hip_spread_deg", 0.0)), 0.0)
 	w["move_spread_deg"] = maxf(float(w.get("move_spread_deg", 0.0)), 0.0)
 	w["air_spread_deg"] = maxf(float(w.get("air_spread_deg", 0.0)), 0.0)
+	w["automatic"] = bool(w.get("automatic", true))
 	w["head_multiplier"] = float(w.get("head_multiplier", 1.5))
 	w["fire_rate"] = maxf(float(w.get("fire_rate", 1.0)), 0.01)
 	w["magazine"] = maxi(0, int(w.get("magazine", 12)))

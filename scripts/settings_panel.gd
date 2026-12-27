@@ -18,6 +18,7 @@ const FALLBACK_DEFAULTS := {
 	"chromatic_aberration": 0.0015,
 	"vignette": 0.7,
 	"film_grain": 0.025,
+	"auto_reload": false,
 	"fullscreen": false,
 }
 
@@ -71,6 +72,7 @@ func _build() -> void:
 		func(v: float) -> String: return "%.2f" % v)
 	_add_slider("film_grain", "ЗЕРНО ПЛЁНКИ", 0.0, 0.2, 0.005,
 		func(v: float) -> String: return "%.3f" % v)
+	_add_check("auto_reload", "АВТОПЕРЕЗАРЯДКА (ПРИ ПУСТОМ МАГАЗИНЕ)")
 	_add_check("fullscreen", "ПОЛНЫЙ ЭКРАН")
 
 	_box.add_child(_spacer(6))
