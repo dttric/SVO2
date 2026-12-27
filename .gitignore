@@ -16,3 +16,5 @@ eos.key
 discord.cfg
 # Godot/EOSG locked library backups
 addons/epic-online-services-godot/bin/windows/~*
+# Build stamp injected into export PCK
+/build_info.dat

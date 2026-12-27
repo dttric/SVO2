@@ -41,6 +41,7 @@ const MAX_PLAYERS := 4
 const EOS_BUCKET := "SVO2RANGE"
 const TARGET_SYNC_RATE := 20.0
 const PLAYER_SYNC_RATE := 20.0
+const HANDSHAKE_TIMEOUT: float = 6.0
 
 ## Режимы игры.
 const MODE_RANGE: int = 0
@@ -86,6 +87,12 @@ var _avatars_root: Node3D = null
 var _local_spawn_applied: bool = false
 var _target_send_timer: float = 0.0
 var _player_send_timer: float = 0.0
+
+# --- Защита от старых/чужих сборок (BuildGuard) ---
+var version_ok: bool = false
+var _handshake_deadline: float = 0.0
+var _pending_peers: Dictionary = {}           # peer_id -> оставшееся время рукопожатия
+var _peer_builds: Dictionary = {}             # peer_id -> build_info
 
 # --- Дезматч (авторитетно на хосте) ---
 var _dm_states: Dictionary = {}               # peer_id -> {hp, alive, respawn}
@@ -196,6 +203,19 @@ func ensure_ready_async() -> bool:
 	if hm == null:
 		_set_status("error", "СЕТЕВОЙ МОДУЛЬ EOSG НЕДОСТУПЕН")
 		return false
+
+	# Проверка сборки/манифеста до входа в сеть (release — только из манифеста,
+	# dev — только с точно такой же dev-сборкой).
+	if not in_lobby:
+		var bg := get_node_or_null("/root/BuildGuard")
+		if bg != null:
+			_set_status("connecting", "ПРОВЕРКА ВЕРСИИ СБОРКИ...")
+			var version_allowed: bool = await bg.ensure_online_allowed_async()
+			if not is_inside_tree():
+				return false
+			if not version_allowed:
+				_set_status("obsolete", str(bg.manifest_error))
+				return false
 
 	# ENet — только для локальной разработки/тестов, EOS не требуется.
 	if not is_eos_transport():
@@ -449,6 +469,7 @@ func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon
 
 
 func _physics_process(delta: float) -> void:
+	_update_version_handshake(delta)
 	if not is_in_game():
 		return
 	# На паузе не шлём обновления и не нагружаем сеть; RPC-обработчики при этом работают.
@@ -490,6 +511,119 @@ func _physics_process(delta: float) -> void:
 			_rpc_player_down.rpc(local_peer_id, player.global_position, player.cam_yaw, player.aim_yaw, player.aim_pitch, player.cam_pitch, flags)
 		else:
 			_rpc_player_up.rpc_id(1, local_peer_id, player.global_position, player.cam_yaw, player.aim_yaw, player.aim_pitch, player.cam_pitch, flags)
+
+
+# ===========================================================================
+# Защита версий: рукопожатие и допуск пиров
+# ===========================================================================
+
+func _get_build_guard() -> Node:
+	return get_node_or_null("/root/BuildGuard")
+
+
+func is_version_ok() -> bool:
+	return version_ok
+
+
+func _local_identity() -> Dictionary:
+	var bg := _get_build_guard()
+	if bg == null:
+		return {}
+	return bg.get_identity()
+
+
+func _disconnect_peer(peer_id: int) -> void:
+	var peer := multiplayer.multiplayer_peer
+	if peer != null and peer.has_method("disconnect_peer"):
+		peer.call("disconnect_peer", peer_id, true)
+
+
+func _update_version_handshake(delta: float) -> void:
+	if not in_lobby or _leaving:
+		return
+	if is_hosting:
+		if _pending_peers.is_empty():
+			return
+		for pid_key in _pending_peers.keys().duplicate():
+			var pid := int(pid_key)
+			if not _find_roster_entry(pid).is_empty():
+				_pending_peers.erase(pid_key)
+				continue
+			var left := float(_pending_peers[pid_key]) - delta
+			if left <= 0.0:
+				_pending_peers.erase(pid_key)
+				rpc_id(pid, "_rpc_version_reject", "ХОСТ НЕ ПОЛУЧИЛ ПОДТВЕРЖДЕНИЕ ВЕРСИИ · ОБНОВИТЕ ИГРУ")
+				_disconnect_peer(pid)
+			else:
+				_pending_peers[pid_key] = left
+	elif not version_ok and _handshake_deadline > 0.0:
+		_handshake_deadline -= delta
+		if _handshake_deadline <= 0.0:
+			_handshake_deadline = 0.0
+			_fail_version("ХОСТ ИСПОЛЬЗУЕТ СТАРУЮ ИЛИ НЕСОВМЕСТИМУЮ ВЕРСИЮ")
+
+
+func _fail_version(reason: String) -> void:
+	if _leaving:
+		return
+	_leaving = true
+	last_notice = reason
+	version_ok = false
+	_handshake_deadline = 0.0
+	_pending_peers.clear()
+	var hm = get_node_or_null("/root/HMultiplayer")
+	if hm != null and (in_lobby or hm.is_active()):
+		await hm.leave_async()
+	else:
+		_cleanup_session()
+	_leaving = false
+	version_ok = false
+	_set_status("obsolete", reason)
+	session_ended.emit(reason)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_version_hello(identity: Dictionary) -> void:
+	if not is_hosting or _leaving or not version_ok:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _find_roster_entry(sender).is_empty():
+		return
+	_pending_peers.erase(sender)
+	var bg := _get_build_guard()
+	var allowed: bool = bg != null and bool(bg.is_peer_allowed(identity))
+	if not allowed:
+		rpc_id(sender, "_rpc_version_reject", "ВАША СБОРКА УСТАРЕЛА ИЛИ НЕ ПОДПИСАНА · СКАЧАЙТЕ НОВУЮ ВЕРСИЮ")
+		_disconnect_peer(sender)
+		_set_status("ready", "ЛОББИ СОЗДАНО · ИГРОК ОТКЛОНЁН (НЕСОВМЕСТИМАЯ ВЕРСИЯ)")
+		return
+	_peer_builds[sender] = identity.duplicate(true)
+	rpc_id(sender, "_rpc_version_accept", _local_identity())
+	_admit_peer(sender)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_version_accept(host_identity: Dictionary) -> void:
+	if is_hosting or _leaving or not in_lobby:
+		return
+	var bg := _get_build_guard()
+	if bg == null or not bool(bg.is_peer_allowed(host_identity)):
+		_fail_version("ХОСТ ИСПОЛЬЗУЕТ НЕСОВМЕСТИМУЮ ВЕРСИЮ")
+		return
+	_handshake_deadline = 0.0
+	version_ok = true
+	_set_status("ready", "ПОДКЛЮЧЕНО К ЛОББИ · ОЖИДАНИЕ ХОЗЯИНА")
+	lobby_changed.emit(lobby_id, false)
+	lobby_mode_changed.emit(game_mode)
+	players_changed.emit(roster.duplicate(true))
+	_update_discord_presence()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_version_reject(reason: String) -> void:
+	if is_hosting or _leaving:
+		return
+	_fail_version(reason)
 
 
 # ===========================================================================
@@ -618,6 +752,10 @@ func _on_hosted() -> void:
 	var hm = get_node_or_null("/root/HMultiplayer")
 	in_lobby = true
 	is_hosting = true
+	version_ok = true
+	_handshake_deadline = 0.0
+	_pending_peers.clear()
+	_peer_builds.clear()
 	local_peer_id = multiplayer.get_unique_id()
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
 	roster = [{"peer_id": local_peer_id, "name": display_name, "index": 0}]
@@ -638,6 +776,10 @@ func _on_joined() -> void:
 	var hm = get_node_or_null("/root/HMultiplayer")
 	in_lobby = true
 	is_hosting = false
+	version_ok = false
+	_handshake_deadline = HANDSHAKE_TIMEOUT
+	_pending_peers.clear()
+	_peer_builds.clear()
 	local_peer_id = multiplayer.get_unique_id()
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
 	roster = []
@@ -646,14 +788,21 @@ func _on_joined() -> void:
 	_dm_stats = {}
 	current_mode = MODE_RANGE
 	game_mode = MODE_RANGE
-	_set_status("ready", "ПОДКЛЮЧЕНО К ЛОББИ · ОЖИДАНИЕ ХОЗЯИНА")
-	lobby_changed.emit(lobby_id, false)
-	lobby_mode_changed.emit(game_mode)
+	_set_status("connecting", "ПРОВЕРКА ВЕРСИИ...")
 	players_changed.emit(roster.duplicate(true))
-	_update_discord_presence()
+	_rpc_version_hello.rpc_id(1, _local_identity())
 
 
 func _on_peer_joined(peer_id: int) -> void:
+	if not is_hosting or _leaving or not version_ok:
+		return
+	if not _find_roster_entry(peer_id).is_empty():
+		return
+	# Не пускаем в лобби до рукопожатия версии: ждём _rpc_version_hello.
+	_pending_peers[peer_id] = HANDSHAKE_TIMEOUT
+
+
+func _admit_peer(peer_id: int) -> void:
 	if not is_hosting or _leaving:
 		return
 	if not _find_roster_entry(peer_id).is_empty():
@@ -689,6 +838,8 @@ func _on_peer_joined(peer_id: int) -> void:
 func _on_peer_left(peer_id: int) -> void:
 	if not is_hosting or _leaving:
 		return
+	_pending_peers.erase(peer_id)
+	_peer_builds.erase(peer_id)
 	_remove_from_roster(peer_id)
 	_dm_states.erase(peer_id)
 	_dm_stats.erase(peer_id)
@@ -1058,6 +1209,10 @@ func _cleanup_session() -> void:
 	in_lobby = false
 	is_hosting = false
 	_in_game = false
+	version_ok = false
+	_handshake_deadline = 0.0
+	_pending_peers.clear()
+	_peer_builds.clear()
 	lobby_id = ""
 	roster = []
 	scores = {}

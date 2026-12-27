@@ -13,6 +13,23 @@
 
 Открыть `project.godot` в Godot 4.8 и нажать `F5` — откроется главное меню (`scenes/main_menu.tscn`). Кнопка «Стрельбище» запускает одиночный тир (`scenes/main.tscn`), «Дезматч (соло)» — локальный дезматч без EOS и без сетевой панели (`scenes/deathmatch.tscn`), «Сетевая игра» — лобби, выбор режима и мультиплеер.
 
+## Сборки: dev и release (BuildGuard)
+
+В мультиплеере работают только разрешённые сборки. Версия проекта — `application/config/version` в `project.godot` (сейчас `0.8.0`), протокол — `BuildGuard.PROTOCOL_VERSION`.
+
+- **Dev-сборка** — запуск из редактора (`F5`), экспорт с пресетом **«Windows Desktop (DEV)»** (в `export_presets.cfg` у него `custom_features="dev"`) или экспорт Debug. Получает `channel="dev"` и ID `dev-<хэш>`, не подписывается и не попадает в манифест. Dev-сборки пускают в лобби **только точно такую же dev-сборку** (тот же ID/протокол), с релизными не смешиваются. Манифест не трогают.
+- **Release-сборка** — экспорт с пресетом **«Windows Desktop»** (Release; CLI: `godot --headless --path . --export-release "Windows Desktop" ../GodotExported/SVO2/SVO2.exe`). Экспортный плагин `addons/eos_export`:
+  1. считает `build_id = rel-<хэш исходников>` и зашивает подписанный `res://build_info.dat` в PCK;
+  2. если на ПК есть приватный ключ владельца `user://owner_signing_key.pem`, автоматически переписывает `allowed_builds.json` (в нём разрешена только эта сборка, срок действия по умолчанию 365 дней) и печатает build_id.
+  После экспорта нужно **закоммитить и запушить `allowed_builds.json` в `main`**: `git add allowed_builds.json && git commit -m "Release ..." && git push origin main`. Игра берёт манифест по `https://raw.githubusercontent.com/dttric/SVO2/main/allowed_builds.json`, проверяет подпись публичным ключом из `scripts/build_guard_public_key.gd` и срок действия. Пока манифест не запушен, новая release-сборка в сеть не попадёт (fail closed); старые release-сборки после пуша увидят, что их ID больше нет в `allowed` и получат «СБОРКА УСТАРЕЛА».
+- **Ключ владельца** уже сгенерирован на этом ПК: приватный лежит в `%APPDATA%\Godot\app_userdata\SVO2\owner_signing_key.pem` (**не коммитить и сделать бэкап**), публичный — в `scripts/build_guard_public_key.gd` (коммитится). Пересоздать/посмотреть/переподписать манифест:
+  - `godot --headless --path . --script tools/release_tool.gd -- init-key [--force]`
+  - `godot --headless --path . --script tools/release_tool.gd -- sign [rel-...] [--ttl-days=365]`
+  - `godot --headless --path . --script tools/release_tool.gd -- refresh [--ttl-days=365]` — продлить срок действия текущего манифеста без новой сборки;
+  - `godot --headless --path . --script tools/release_tool.gd -- show` — показать ключ/последний экспорт/манифест.
+- **Рукопожатие в сети:** хост не добавляет пира в ростер, пока тот не пришлёт `build_info` и `BuildGuard.is_peer_allowed()` не подтвердит сборку; клиент так же проверяет хоста. Через 6 с без подтверждения — отказ «несовместимая/старая версия» и выход. Новая сборка отклоняет старые билды (у них нет рукопожатия), а новый клиент не остаётся у старого хоста. Совсем старые сборки, выпущенные до BuildGuard, между собой технически всё ещё могут играть — отрезать их полностью можно только серверной стороной/EOS, но к новым лобби они не попадут.
+- Для локальной проверки release-сборки без пуша можно временно указать `SVO2_MANIFEST_URL` (путь к файлу или URL) — например, на локальный `allowed_builds.json`.
+
 ## Управление
 
 | Действие | Клавиша |
@@ -147,6 +164,8 @@ godot --path . --eosg-transport=enet
 | `_rpc_lobby_mode` | хост → клиентам | reliable | выбранный в лобби режим матча |
 | `_rpc_roster` | хост → клиентам | reliable | состав лобби: `{peer_id, name, index}` |
 | `_rpc_scores` | хост → клиентам | reliable | таблица очков тира `peer_id → score` |
+| `_rpc_version_hello` | клиент → хосту | reliable | рукопожатие версии: подписанный `build_info` клиента |
+| `_rpc_version_accept` / `_rpc_version_reject` | хост → клиенту | reliable | подтверждение/отказ версии, `build_info` хоста |
 | `_rpc_player_up` | клиент → хосту | unreliable, 20 Гц | позиция, yaw/pitch камеры и прицела, флаги |
 | `_rpc_player_down` | хост → клиентам | unreliable, 20 Гц | ретрансляция состояния игроков (включая хоста) |
 | `_rpc_request_shot` | клиент → хосту | reliable | запрос выстрела: `origin`, `direction`, `end_point`, `weapon_id`, `shot_seed` (разброс дроби) |
@@ -276,7 +295,8 @@ Player (CharacterBody3D, scripts/player.gd)
 
 - `project.godot` — главная сцена `scenes/main_menu.tscn`, autoload `Settings`, `SoundFX` и `Online`, автозагрузки EOSG (`EOSGRuntime`, `HPlatform`, `HAuth`, …, `HMultiplayer`), окно 1280×720, настройки `[eosg]`.
 - `addons/epic-online-services-godot/` — EOSG 3.1.0 (GDExtension + GDScript-обёртки, MIT).
-- `addons/eos_export/` — плагин экспорта: шифрует `eos.cfg` в `eos.dat` и подкладывает его в PCK.
+- `addons/eos_export/` — плагин экспорта: шифрует `eos.cfg` в `eos.dat`, считает Build ID, подписывает `build_info.dat` (release) и обновляет `allowed_builds.json`.
+- `scripts/build_guard.gd`, `scripts/build_guard_public_key.gd`, `tools/release_tool.gd`, `allowed_builds.json` — проверка сборок, публичный ключ владельца, инструмент подписи и подписанный манифест релизов.
 - `scripts/eos_secrets.gd` — AES-256-CBC + HMAC-SHA256 шифрование/расшифровка EOS-ключей для экспорта.
 - `eos.cfg.example` — шаблон ключей EOS (реальный `eos.cfg` в `.gitignore`).
 - `discord.cfg.example` — шаблон Application ID для Discord Rich Presence (реальный `discord.cfg` в `.gitignore`).

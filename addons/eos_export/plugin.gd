@@ -24,11 +24,15 @@ func _exit_tree() -> void:
 class EosExportPlugin extends EditorExportPlugin:
 	const SECRETS_SCRIPT := "res://scripts/eos_secrets.gd"
 	const ENCRYPTED_PATH := "res://eos.dat"
+	const BUILD_GUARD_SCRIPT := "res://scripts/build_guard.gd"
+	const BUILD_INFO_PATH := "res://build_info.dat"
+	const MANIFEST_PATH := "res://allowed_builds.json"
 
 	func _get_name() -> String:
 		return "SVO2EosExportEncryption"
 
-	func _export_begin(_features: PackedStringArray, _is_debug: bool, _path: String, _flags: int) -> void:
+	func _export_begin(features: PackedStringArray, is_debug: bool, _path: String, _flags: int) -> void:
+		_prepare_build_info(features, is_debug)
 		var source := _find_eos_config()
 		if source == "":
 			return
@@ -49,10 +53,70 @@ class EosExportPlugin extends EditorExportPlugin:
 		add_file(ENCRYPTED_PATH, payload, false)
 
 	func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
-		# Никогда не отдаём открытый eos.cfg и не дублируем eos.dat из файловой системы.
+		# Никогда не отдаём открытый eos.cfg и не дублируем eos.dat из файловой системы;
+		# build_info.dat и allowed_builds.json подкладываются/не нужны в PCK.
 		var normalized := path.replace("\\", "/")
-		if normalized == "res://eos.cfg" or normalized.ends_with("/eos.cfg") or normalized == ENCRYPTED_PATH:
+		if normalized == "res://eos.cfg" or normalized.ends_with("/eos.cfg") or normalized == ENCRYPTED_PATH or normalized == BUILD_INFO_PATH or normalized == MANIFEST_PATH or normalized.begins_with("res://tools/"):
 			skip()
+
+	func _prepare_build_info(features: PackedStringArray, is_debug: bool) -> void:
+		var guard = load(BUILD_GUARD_SCRIPT)
+		if guard == null:
+			push_warning("SVO2 BuildGuard: не найден " + BUILD_GUARD_SCRIPT)
+			return
+		var channel := "dev" if (is_debug or features.has("dev")) else "release"
+		var version := str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
+		var source_hash: String = guard.compute_source_hash()
+		var build_id: String = guard.make_build_id(source_hash, channel)
+		var built_at := int(Time.get_unix_time_from_system())
+		var payload := {
+			"schema": 1,
+			"channel": channel,
+			"build_id": build_id,
+			"version": version,
+			"protocol": int(guard.PROTOCOL_VERSION),
+			"built_at": built_at,
+		}
+		var signature := ""
+		var private_pem := ""
+		if channel == "release":
+			private_pem = str(guard.read_private_key())
+			if private_pem.strip_edges() == "":
+				push_warning("SVO2 BuildGuard: нет приватного ключа владельца (%s). Release-сборка будет отклонена в мультиплеере; создайте ключ: tools/release_tool.gd init-key" % str(guard.private_key_path()))
+			else:
+				signature = str(guard.sign_payload(payload, private_pem))
+				if signature == "":
+					push_warning("SVO2 BuildGuard: не удалось подписать build_info приватным ключом")
+		var info := {"schema": 1, "payload": payload, "signature": signature}
+		add_file(BUILD_INFO_PATH, JSON.stringify(info, "  ", true).to_utf8_buffer(), false)
+		var last := {
+			"channel": channel,
+			"build_id": build_id,
+			"version": version,
+			"protocol": int(guard.PROTOCOL_VERSION),
+			"built_at": built_at,
+			"signed": signature != "",
+		}
+		var last_file := FileAccess.open(str(guard.LAST_EXPORT_PATH), FileAccess.WRITE)
+		if last_file != null:
+			last_file.store_string(JSON.stringify(last, "  ", true))
+		if channel == "release":
+			if signature != "":
+				var manifest_payload: Dictionary = guard.make_manifest_payload([build_id], version, int(guard.PROTOCOL_VERSION))
+				var manifest: Dictionary = guard.sign_manifest_payload(manifest_payload, private_pem)
+				if not manifest.is_empty():
+					var manifest_file := FileAccess.open(MANIFEST_PATH, FileAccess.WRITE)
+					if manifest_file != null:
+						manifest_file.store_string(JSON.stringify(manifest, "  ", true) + "\n")
+						print("SVO2 BuildGuard: release %s (%s) подписан; обновлён %s — закоммитьте и запушьте его в main" % [build_id, version, MANIFEST_PATH])
+					else:
+						push_warning("SVO2 BuildGuard: не удалось записать " + MANIFEST_PATH)
+				else:
+					push_warning("SVO2 BuildGuard: не удалось подписать манифест")
+			else:
+				push_warning("SVO2 BuildGuard: release-сборка без подписи (%s); в мультиплеер она не попадёт" % build_id)
+		else:
+			print("SVO2 BuildGuard: dev %s (%s) — только для тестов, в релизный манифест не входит" % [build_id, version])
 
 	func _find_eos_config() -> String:
 		for path in ["res://eos.cfg", "user://eos.cfg"]:

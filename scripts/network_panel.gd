@@ -13,6 +13,7 @@ var _online: Node
 var _busy: bool = false
 
 var _transport_label: Label
+var _version_label: Label
 var _status_label: Label
 var _help_label: Label
 var _name_edit: LineEdit
@@ -51,6 +52,9 @@ func _ready() -> void:
 			_online.lobby_mode_changed.connect(_on_online_event)
 		if _online.has_signal("session_ended"):
 			_online.session_ended.connect(_on_session_ended)
+	var build_guard := get_node_or_null("/root/BuildGuard")
+	if build_guard != null and build_guard.has_signal("manifest_changed"):
+		build_guard.manifest_changed.connect(_on_online_event)
 	_refresh()
 
 
@@ -72,6 +76,12 @@ func _build() -> void:
 	_transport_label = Label.new()
 	UIStyle.style_label(_transport_label, 13, UIStyle.COLOR_TEXT_DIM)
 	box.add_child(_transport_label)
+
+	_version_label = Label.new()
+	_version_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_version_label.custom_minimum_size = Vector2(700, 0)
+	UIStyle.style_label(_version_label, 13, UIStyle.COLOR_TEXT_DIM)
+	box.add_child(_version_label)
 
 	_status_label = Label.new()
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -264,9 +274,16 @@ func _refresh() -> void:
 		return
 
 	_transport_label.text = "СТАТУС СЕТИ: " + ("EOS P2P + EOS ЛОББИ" if online.is_eos_transport() else "ENET · РЕЖИМ РАЗРАБОТКИ")
+	var build_guard := get_node_or_null("/root/BuildGuard")
+	if build_guard != null:
+		_version_label.text = str(build_guard.get_status_line())
+		var blocked := str(build_guard.channel) == "release" and not bool(build_guard.online_allowed)
+		_version_label.add_theme_color_override("font_color", Color("ff8a6a") if blocked else UIStyle.COLOR_TEXT_DIM)
+	else:
+		_version_label.text = "СБОРКА: защита версий недоступна"
 	_status_label.text = str(online.status_text)
 	var code := str(online.status_code)
-	_help_label.visible = code == "no_credentials" or code == "error"
+	_help_label.visible = code == "no_credentials" or code == "error" or code == "obsolete"
 
 	var online_active: bool = online.is_online()
 	_actions_box.visible = not online_active
@@ -275,7 +292,8 @@ func _refresh() -> void:
 	if not _name_edit.has_focus() and _name_edit.text != str(online.display_name):
 		_name_edit.text = str(online.display_name)
 
-	var can_act: bool = not _busy and code != "connecting"
+	var version_blocked: bool = build_guard != null and str(build_guard.channel) == "release" and not bool(build_guard.online_allowed)
+	var can_act: bool = not _busy and code != "connecting" and code != "obsolete" and not version_blocked
 	_host_btn.disabled = not can_act
 	_quick_btn.disabled = not can_act
 	_join_btn.disabled = not can_act
