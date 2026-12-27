@@ -51,10 +51,10 @@ func _build_combat_hitboxes() -> void:
 	var specs: Array[Dictionary] = [
 		{"part": "head", "size": Vector3(0.30, 0.32, 0.30), "pos": Vector3(0.0, 1.63, 0.0)},
 		{"part": "torso", "size": Vector3(0.50, 0.68, 0.32), "pos": Vector3(0.0, 1.13, 0.0)},
-		{"part": "arms", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(-0.31, 1.14, -0.05)},
-		{"part": "arms", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(0.31, 1.14, -0.05)},
-		{"part": "legs", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(-0.11, 0.42, 0.0)},
-		{"part": "legs", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(0.11, 0.42, 0.0)},
+		{"part": "arm_left", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(-0.31, 1.14, -0.05)},
+		{"part": "arm_right", "size": Vector3(0.18, 0.50, 0.24), "pos": Vector3(0.31, 1.14, -0.05)},
+		{"part": "leg_left", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(-0.11, 0.42, 0.0)},
+		{"part": "leg_right", "size": Vector3(0.20, 0.84, 0.24), "pos": Vector3(0.11, 0.42, 0.0)},
 	]
 	for spec in specs:
 		var area := Area3D.new()

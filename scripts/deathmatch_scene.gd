@@ -456,11 +456,12 @@ func _sync_discord_dm_score() -> void:
 func _build_hud_state() -> Dictionary:
 	var hp := 100.0
 	var max_hp := 100.0
-	var parts: Dictionary = {"head": 0.0, "torso": 0.0, "arms": 0.0, "legs": 0.0}
+	var parts: Dictionary = {"head": 0.0, "torso": 0.0, "arm_left": 0.0, "arm_right": 0.0, "leg_left": 0.0, "leg_right": 0.0}
 	var hit_slow := 0.0
 	var hit_slow_left := 0.0
 	var leg_slow := 0.0
-	var torso_slow := 0.0
+	var reload_slow := 0.0
+	var head_trauma := 0.0
 	if player != null and player.health != null:
 		var health = player.health
 		hp = float(health.hp)
@@ -469,7 +470,8 @@ func _build_hud_state() -> Dictionary:
 		hit_slow = float(health.get_hit_slow())
 		hit_slow_left = float(health.general_slow_time_left)
 		leg_slow = float(health.get_leg_slow())
-		torso_slow = float(health.get_torso_reload_slow())
+		reload_slow = float(health.get_reload_time_increase())
+		head_trauma = float(health.get_head_trauma_fraction())
 
 	var weapon = player.weapon if player != null else null
 	return {
@@ -483,7 +485,8 @@ func _build_hud_state() -> Dictionary:
 		"hit_slow": hit_slow,
 		"hit_slow_left": hit_slow_left,
 		"leg_slow": leg_slow,
-		"torso_slow": torso_slow,
+		"reload_slow": reload_slow,
+		"head_trauma": head_trauma,
 		"money": _money,
 		"weapon_name": str(weapon.current_weapon_name) if weapon != null else "",
 		"weapon_id": str(weapon.current_weapon_id) if weapon != null else "pistol",

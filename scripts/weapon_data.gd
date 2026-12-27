@@ -168,10 +168,14 @@ static func get_part_title(part: String) -> String:
 	match part:
 		"head":
 			return "ГОЛОВА"
-		"arms":
-			return "РУКИ"
-		"legs":
-			return "НОГИ"
+		"arm_left":
+			return "ЛЕВАЯ РУКА"
+		"arm_right":
+			return "ПРАВАЯ РУКА"
+		"leg_left":
+			return "ЛЕВАЯ НОГА"
+		"leg_right":
+			return "ПРАВАЯ НОГА"
 		_:
 			return "ТОРС"
 

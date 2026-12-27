@@ -26,6 +26,7 @@ var _killfeed_label: Label
 var _hp_widget: Control
 var _debuff_box: VBoxContainer
 var _debuff_chips: Dictionary = {}
+var _head_overlay: ColorRect
 var _money_label: Label
 var _ammo_counter: Control
 var _hint_label: Label
@@ -49,6 +50,7 @@ var _last_state: Dictionary = {}
 func _ready() -> void:
 	layer = 2
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_build_head_overlay()
 	_build_crosshair()
 	_build_hud()
 	_build_health_widget()
@@ -106,7 +108,7 @@ func _build_health_widget() -> void:
 	_debuff_box.offset_bottom = 6.0 + 86.0
 	_hp_widget.add_child(_debuff_box)
 
-	for kind in [DEBUFF_CHIP.Kind.HIT, DEBUFF_CHIP.Kind.RELOAD, DEBUFF_CHIP.Kind.SPEED]:
+	for kind in [DEBUFF_CHIP.Kind.HIT, DEBUFF_CHIP.Kind.RELOAD, DEBUFF_CHIP.Kind.SPEED, DEBUFF_CHIP.Kind.HEAD]:
 		var chip = DEBUFF_CHIP.new()
 		chip.setup(kind, "")
 		chip.visible = false
@@ -120,6 +122,8 @@ func _chip_key(kind: int) -> String:
 			return "hit"
 		DEBUFF_CHIP.Kind.RELOAD:
 			return "reload"
+		DEBUFF_CHIP.Kind.HEAD:
+			return "head"
 		_:
 			return "speed"
 
@@ -128,7 +132,8 @@ func _update_debuff_chips(state: Dictionary) -> void:
 	var hit_slow := float(state.get("hit_slow", 0.0))
 	var hit_left := maxf(float(state.get("hit_slow_left", 0.0)), 0.0)
 	var leg_slow := float(state.get("leg_slow", 0.0))
-	var torso_slow := float(state.get("torso_slow", 0.0))
+	var reload_slow := float(state.get("reload_slow", 0.0))
+	var head_trauma := float(state.get("head_trauma", 0.0))
 
 	var hit_chip = _debuff_chips.get("hit")
 	if hit_chip != null:
@@ -138,18 +143,53 @@ func _update_debuff_chips(state: Dictionary) -> void:
 
 	var reload_chip = _debuff_chips.get("reload")
 	if reload_chip != null:
-		reload_chip.visible = torso_slow > 0.0
-		if torso_slow > 0.0:
-			reload_chip.set_label("Перезарядка −%d%%" % int(round(torso_slow * 100.0)))
+		reload_chip.visible = reload_slow > 0.001
+		if reload_slow > 0.001:
+			reload_chip.set_label("Перезарядка +%d%%" % int(round(reload_slow * 100.0)))
 
 	var speed_chip = _debuff_chips.get("speed")
 	if speed_chip != null:
-		speed_chip.visible = leg_slow > 0.0
-		if leg_slow > 0.0:
-			var total_slow := clampf(leg_slow + (hit_slow if hit_slow > 0.0 else 0.0), 0.0, 0.7)
-			speed_chip.set_label("Скорость −%d%% (итого −%d%%)" % [int(round(leg_slow * 100.0)), int(round(total_slow * 100.0))])
+		var total_slow := clampf(leg_slow + (hit_slow if hit_slow > 0.0 else 0.0), 0.0, 0.7)
+		speed_chip.visible = total_slow > 0.001
+		if total_slow > 0.001:
+			speed_chip.set_label("Скорость −%d%%" % int(round(total_slow * 100.0)))
+
+	var head_chip = _debuff_chips.get("head")
+	if head_chip != null:
+		head_chip.visible = head_trauma > 0.001
+		if head_trauma > 0.001:
+			head_chip.set_label("Голова: прицел %d%%" % int(round(head_trauma * 100.0)))
 
 
+func _build_head_overlay() -> void:
+	# Тёмно-красная виньетка от травмы головы: рисуется под остальным HUD.
+	_head_overlay = ColorRect.new()
+	_head_overlay.name = "HeadTraumaOverlay"
+	_head_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_head_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shader := Shader.new()
+	shader.code = """
+shader_type canvas_item;
+render_mode unshaded;
+uniform float trauma : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec2 p = UV - vec2(0.5);
+	float aspect = SCREEN_PIXEL_SIZE.y / max(SCREEN_PIXEL_SIZE.x, 0.0001);
+	p.x *= aspect;
+	float d = length(p);
+	float pulse = 0.86 + 0.14 * sin(TIME * (2.2 + trauma * 4.0));
+	float edge = smoothstep(0.16, 0.72, d);
+	float alpha = edge * trauma * pulse * 0.94;
+	vec3 col = mix(vec3(0.32, 0.0, 0.0), vec3(0.10, 0.0, 0.0), edge);
+	COLOR = vec4(col, alpha);
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("trauma", 0.0)
+	_head_overlay.material = material
+	_head_overlay.visible = false
+	add_child(_head_overlay)
 func _build_hud() -> void:
 	_title_label = _make_label("SVO2 // ДЕЗМАТЧ", 22, UIStyle.COLOR_ACCENT, 8)
 	_title_label.position = Vector2(28, 22)
@@ -353,6 +393,11 @@ func set_scene_state(state: Dictionary) -> void:
 	if _hp_widget != null and _hp_widget.has_method("set_health"):
 		_hp_widget.set_health(hp, max_hp, parts)
 	_update_debuff_chips(state)
+	if _head_overlay != null:
+		var head_trauma := clampf(float(state.get("head_trauma", 0.0)), 0.0, 1.0)
+		_head_overlay.visible = head_trauma > 0.001
+		if _head_overlay.visible:
+			(_head_overlay.material as ShaderMaterial).set_shader_parameter("trauma", head_trauma)
 
 	# Деньги, оружие, патроны.
 	_money_label.text = "$%d" % int(state.get("money", 0))

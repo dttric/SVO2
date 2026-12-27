@@ -13,6 +13,11 @@ const DEFAULTS := {
 	"leg_slow_max": 0.30,
 	"torso_reload_min": 0.10,
 	"torso_reload_max": 0.40,
+	"arm_reload_max": 0.45,
+	"reload_slow_max": 0.90,
+	"limb_trauma_multiplier": 1.5,
+	"head_aim_tremor_deg": 1.8,
+	"head_spread_deg": 2.0,
 	"part_damage_scale": 100.0,
 	"mult_torso": 1.0,
 	"mult_arms": 0.7,
@@ -70,6 +75,26 @@ static func torso_reload_max() -> float:
 	return value("torso_reload_max")
 
 
+static func arm_reload_max() -> float:
+	return value("arm_reload_max")
+
+
+static func reload_slow_max() -> float:
+	return value("reload_slow_max")
+
+
+static func limb_trauma_multiplier() -> float:
+	return maxf(value("limb_trauma_multiplier"), 0.0)
+
+
+static func head_aim_tremor_deg() -> float:
+	return maxf(value("head_aim_tremor_deg"), 0.0)
+
+
+static func head_spread_deg() -> float:
+	return maxf(value("head_spread_deg"), 0.0)
+
+
 static func part_damage_scale() -> float:
 	return maxf(value("part_damage_scale"), 0.001)
 
@@ -87,14 +112,14 @@ static func mult_legs() -> float:
 
 
 ## Множитель урона по части тела: голова — из оружия (data/weapons.json,
-## предохранитель 1–3), торс / руки / ноги — из data/debuffs.json.
+## предохранитель 1–3), руки/ноги (каждая конечность отдельно) и торс — из data/debuffs.json.
 static func part_multiplier(part: String, head_multiplier: float) -> float:
 	match part:
 		"head":
 			return clampf(head_multiplier, 1.0, 3.0)
-		"arms":
+		"arm_left", "arm_right", "arms":
 			return mult_arms()
-		"legs":
+		"leg_left", "leg_right", "legs":
 			return mult_legs()
 		_:
 			return mult_torso()

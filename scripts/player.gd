@@ -248,10 +248,10 @@ func _build_hitboxes() -> void:
 	var specs: Array[Dictionary] = [
 		{"name": "Head", "part": "head", "size": Vector3(0.28, 0.30, 0.28), "pos": Vector3(0.0, 1.63, 0.0)},
 		{"name": "Torso", "part": "torso", "size": Vector3(0.46, 0.62, 0.28), "pos": Vector3(0.0, 1.13, 0.0)},
-		{"name": "ArmL", "part": "arms", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(-0.31, 1.12, 0.0)},
-		{"name": "ArmR", "part": "arms", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(0.31, 1.12, 0.0)},
-		{"name": "LegL", "part": "legs", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(-0.11, 0.40, 0.0)},
-		{"name": "LegR", "part": "legs", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(0.11, 0.40, 0.0)},
+		{"name": "ArmL", "part": "arm_left", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(-0.31, 1.12, 0.0)},
+		{"name": "ArmR", "part": "arm_right", "size": Vector3(0.13, 0.58, 0.16), "pos": Vector3(0.31, 1.12, 0.0)},
+		{"name": "LegL", "part": "leg_left", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(-0.11, 0.40, 0.0)},
+		{"name": "LegR", "part": "leg_right", "size": Vector3(0.18, 0.80, 0.20), "pos": Vector3(0.11, 0.40, 0.0)},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -305,6 +305,20 @@ func get_reload_speed_multiplier() -> float:
 	if health != null:
 		return float(health.get_reload_speed_multiplier())
 	return 1.0
+
+
+## Множитель времени перезарядки (1.0 без штрафа, до 1.9 при +90% времени).
+func get_reload_time_multiplier() -> float:
+	if health != null:
+		return float(health.get_reload_time_multiplier())
+	return 1.0
+
+
+## Травма головы (0..1) — для виньетки и штрафа прицеливания.
+func get_head_trauma_fraction() -> float:
+	if health != null:
+		return float(health.get_head_trauma_fraction())
+	return 0.0
 
 
 ## Проверка потолка: можно ли выпрямиться в полный рост на текущем месте.

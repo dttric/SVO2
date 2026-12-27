@@ -28,6 +28,7 @@ signal weapon_changed(weapon_id: String)
 const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
 const WEAPON_MODELS := preload("res://scripts/weapon_models.gd")
 const SHELL_CASING := preload("res://scripts/shell_casing.gd")
+const DEBUFF_DATA := preload("res://scripts/debuff_data.gd")
 ## Статические меши WeaponRig из player.tscn (исходная модель винтовки):
 ## на старте скрываются и заменяются моделями из weapon_models.gd.
 ## RedDotMesh, RedDot, Muzzle, MuzzleFlash, LaserOrigin, Flashlight,
@@ -494,11 +495,11 @@ func start_reload() -> bool:
 	_reload_needed = needed
 	_reload_target_capacity = target_capacity
 	_reload_chamber_after = chamber_round_enabled and tactical
-	# Урон по торсу замедляет перезарядку на 10–40% (CombatHealth).
-	var slow_mult := 1.0
-	if _player != null and _player.has_method("get_reload_speed_multiplier"):
-		slow_mult = float(_player.get_reload_speed_multiplier())
-	_reload_total_time = maxf(reload_time * slow_mult, 0.05)
+	# Торс и руки увеличивают время перезарядки в сумме до +90% (CombatHealth).
+	var reload_mult := 1.0
+	if _player != null and _player.has_method("get_reload_time_multiplier"):
+		reload_mult = float(_player.get_reload_time_multiplier())
+	_reload_total_time = maxf(reload_time * reload_mult, 0.05)
 	_reload_time_left = _reload_total_time
 	is_reloading = true
 	reload_started.emit(_reload_total_time)
@@ -846,9 +847,20 @@ func _update_pose_and_transform(delta: float) -> void:
 	var reload_pos := Vector3(0.02, -0.16, 0.04) * reload_anim
 	var reload_rot := Vector3(deg_to_rad(-18.0), deg_to_rad(10.0), deg_to_rad(28.0)) * reload_anim
 
+	# Травма головы: дрожание прицела/оружия (растёт с травмой, действует и в ADS).
+	var head_trauma := _get_head_trauma_fraction()
+	var head_tremor := Vector3.ZERO
+	if head_trauma > 0.0:
+		var amp := deg_to_rad(DEBUFF_DATA.head_aim_tremor_deg()) * head_trauma
+		head_tremor = Vector3(
+			sin(_time * 7.3) * 0.6 + sin(_time * 13.1 + 0.7) * 0.4,
+			sin(_time * 5.9 + 1.1) * 0.65 + sin(_time * 11.7 + 2.3) * 0.35,
+			sin(_time * 6.7 + 0.3) * 0.5
+		) * amp
+
 	# Итоговая поза в пространстве камеры (порядок Эйлера YXZ: ry * rx * rz).
 	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
-	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
+	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + head_tremor + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
 
 	position = _base_position
 	rotation = _base_euler
@@ -1012,16 +1024,25 @@ func _apply_aim_recoil() -> void:
 ## движение/в воздухе, тем сложнее попасть. В полном ADS бонус = 0.
 func _get_current_spread_bonus() -> float:
 	var hip_factor := clampf(1.0 - ads_blend, 0.0, 1.0)
-	if hip_factor <= 0.001:
-		return 0.0
-	var bonus := current_hip_spread
-	if _player != null:
-		var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
-		var walk := maxf(float(_player.walk_speed), 0.01)
-		bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
-		if not _player.is_on_floor():
-			bonus += current_air_spread
-	return maxf(bonus * hip_factor, 0.0)
+	var bonus := 0.0
+	if hip_factor > 0.001:
+		bonus = current_hip_spread
+		if _player != null:
+			var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+			var walk := maxf(float(_player.walk_speed), 0.01)
+			bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
+			if not _player.is_on_floor():
+				bonus += current_air_spread
+		bonus *= hip_factor
+	# Травма головы добавляет разброс даже в полном ADS.
+	bonus += DEBUFF_DATA.head_spread_deg() * _get_head_trauma_fraction()
+	return maxf(bonus, 0.0)
+
+
+func _get_head_trauma_fraction() -> float:
+	if _player != null and _player.has_method("get_head_trauma_fraction"):
+		return clampf(float(_player.get_head_trauma_fraction()), 0.0, 1.0)
+	return 0.0
 
 
 func _show_muzzle_flash() -> void:
