@@ -103,6 +103,6 @@ func _draw_body() -> void:
 		draw_rect(rect.grow(1.0), Color(0.0, 0.0, 0.0, 0.55), true)
 		draw_rect(rect.grow(0.5), Color(0.02, 0.025, 0.03, 0.9), true)
 		draw_rect(rect, color, true)
-		# Лёгкий верхний блик для объёма (в стиле PS1-интерфейса).
+		# Лёгкий верхний блик для объёма.
 		draw_rect(Rect2(rect.position + Vector2(0.0, 0.0), Vector2(rect.size.x, 1.0)), Color(1.0, 1.0, 1.0, 0.18), true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

@@ -1,15 +1,15 @@
 extends RefCounted
 
-## Единый тёмный PS1-стиль интерфейса: меню, пауза, настройки.
+## Единый тёмный стиль интерфейса: меню, пауза, настройки.
 ## Стили создаются кодом, без внешних тем и шрифтов.
 ## Подключается через preload("res://scripts/ui_style.gd").
 
 const COLOR_BG := Color(0.02, 0.023, 0.027)
 const COLOR_PANEL := Color(0.075, 0.08, 0.082, 0.97)
-const COLOR_PANEL_BORDER := Color(0.28, 0.26, 0.22, 1.0)
-const COLOR_TEXT := Color(0.86, 0.84, 0.78, 1.0)
-const COLOR_TEXT_DIM := Color(0.56, 0.55, 0.5, 1.0)
-const COLOR_ACCENT := Color(0.8, 0.64, 0.38, 1.0)
+const COLOR_PANEL_BORDER := Color("40515c")
+const COLOR_TEXT := Color("ebeff1")
+const COLOR_TEXT_DIM := Color("9faeb6")
+const COLOR_ACCENT := Color("c4dbe6")
 
 
 static func make_box(bg: Color, border: Color, border_width: int = 1, margin_h: float = 14.0, margin_v: float = 8.0) -> StyleBoxFlat:
@@ -34,13 +34,13 @@ static func style_button(button: Button, font_size: int = 22, align: int = HORIZ
 	button.focus_mode = Control.FOCUS_ALL
 	button.add_theme_font_size_override("font_size", font_size)
 	button.add_theme_color_override("font_color", COLOR_TEXT)
-	button.add_theme_color_override("font_hover_color", Color(0.98, 0.86, 0.62))
-	button.add_theme_color_override("font_focus_color", Color(0.98, 0.86, 0.62))
+	button.add_theme_color_override("font_hover_color", Color("edf7ff"))
+	button.add_theme_color_override("font_focus_color", Color("edf7ff"))
 	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.92, 0.75))
 	button.add_theme_color_override("font_disabled_color", COLOR_TEXT_DIM)
 	button.add_theme_stylebox_override("normal", make_box(Color(0.08, 0.085, 0.085, 0.72), Color(0.24, 0.23, 0.2, 0.9), 1, 18.0, 10.0))
-	button.add_theme_stylebox_override("hover", make_box(Color(0.2, 0.16, 0.09, 0.92), COLOR_ACCENT, 2, 17.0, 9.0))
-	button.add_theme_stylebox_override("focus", make_box(Color(0.2, 0.16, 0.09, 0.92), COLOR_ACCENT, 2, 17.0, 9.0))
+	button.add_theme_stylebox_override("hover", make_box(Color("21313bec"), COLOR_ACCENT, 2, 17.0, 9.0))
+	button.add_theme_stylebox_override("focus", make_box(Color("21313bec"), COLOR_ACCENT, 2, 17.0, 9.0))
 	button.add_theme_stylebox_override("pressed", make_box(Color(0.28, 0.21, 0.11, 0.95), COLOR_ACCENT, 2, 17.0, 9.0))
 	button.add_theme_stylebox_override("disabled", make_box(Color(0.08, 0.08, 0.08, 0.5), Color(0.2, 0.2, 0.2, 0.6), 1, 18.0, 10.0))
 
@@ -73,12 +73,12 @@ static func style_checkbox(check: CheckBox, font_size: int = 15) -> void:
 	check.add_theme_icon_override("unchecked", _make_check_icon(false))
 	check.add_theme_font_size_override("font_size", font_size)
 	check.add_theme_color_override("font_color", COLOR_TEXT)
-	check.add_theme_color_override("font_hover_color", Color(0.98, 0.86, 0.62))
-	check.add_theme_color_override("font_focus_color", Color(0.98, 0.86, 0.62))
+	check.add_theme_color_override("font_hover_color", Color("edf7ff"))
+	check.add_theme_color_override("font_focus_color", Color("edf7ff"))
 	check.add_theme_color_override("font_pressed_color", COLOR_TEXT)
 
 
-## Рисует квадратный чекбокс в стиле PS1 (без внешних текстур).
+## Рисует квадратный чекбокс (без внешних текстур).
 static func _make_check_icon(checked: bool) -> ImageTexture:
 	var icon_size := 14
 	var image := Image.create(icon_size, icon_size, false, Image.FORMAT_RGBA8)

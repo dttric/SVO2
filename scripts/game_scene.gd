@@ -1,7 +1,7 @@
-﻿extends Node3D
+extends Node3D
 
 ## Связывает настройки из главного меню / меню паузы (autoload Settings)
-## с игровой сценой: чувствительность, FOV, PS1-фильтр, параметры линзы,
+## с игровой сценой: чувствительность, FOV, параметры линзы,
 ## автоэкспозиция. Применяется при старте и на каждое изменение настроек.
 
 const WEAPON_DATA := preload("res://scripts/weapon_data.gd")
@@ -22,6 +22,7 @@ var _wheel_auto_close_left: float = 0.0
 
 
 func _ready() -> void:
+	preload("res://scripts/facility.gd").setup(self, true)
 	# Звуковое окружение тира: гулкое помещение, эхо выстрелов.
 	var sfx := get_node_or_null("/root/SoundFX")
 	if sfx != null and sfx.has_method("set_environment"):
@@ -68,6 +69,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var sound := get_node_or_null("/root/SoundFX")
+	if sound:
+		sound.set_environment("menu")
 	if _online != null:
 		if _online.has_method("set_range_score"):
 			_online.set_range_score(0)
@@ -228,17 +232,15 @@ func _apply_settings() -> void:
 	# Значения по умолчанию совпадают с настройками шейдера и оружия.
 	var sensitivity := 0.0022
 	var fov := 105.0
-	var ps1_filter := true
-	var distortion := 0.28
-	var chromatic := 0.0015
+	var distortion := 0.16
+	var chromatic := 0.00055
 	var vignette := 0.7
-	var grain := 0.025
+	var grain := 0.012
 	var auto_reload := false
 
 	if _settings != null:
 		sensitivity = float(_settings.get_value("mouse_sensitivity"))
 		fov = float(_settings.get_value("fov"))
-		ps1_filter = bool(_settings.get_value("ps1_filter"))
 		distortion = float(_settings.get_value("lens_distortion"))
 		chromatic = float(_settings.get_value("chromatic_aberration"))
 		vignette = float(_settings.get_value("vignette"))
@@ -259,7 +261,6 @@ func _apply_settings() -> void:
 
 	var material := lens_rect.material as ShaderMaterial
 	if material != null:
-		material.set_shader_parameter("ps1_enabled", 1.0 if ps1_filter else 0.0)
 		material.set_shader_parameter("distortion", distortion)
 		material.set_shader_parameter("chromatic_aberration", chromatic)
 		material.set_shader_parameter("vignette_strength", vignette)

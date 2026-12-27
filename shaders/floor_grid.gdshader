@@ -1,9 +1,6 @@
 shader_type spatial;
 
-// Грязный бетонный пол с плитами 2×2 м в духе PS1.
-// Текстура процедурная и квантуется под низкое разрешение («тексели»),
-// без неона и свечения — только тёмный бетон, швы и потёки.
-
+// Concrete aggregate, formwork and local wear in world space.
 uniform vec3 base_color : source_color = vec3(0.19, 0.19, 0.18);
 uniform vec3 dark_color : source_color = vec3(0.085, 0.085, 0.08);
 uniform vec3 stain_color : source_color = vec3(0.1, 0.085, 0.06);
@@ -36,8 +33,11 @@ void vertex() {
 
 void fragment() {
 	vec2 p = world_position.xz;
-	// Квантование координат под грубую «текстуру» PS1.
-	vec2 q = (floor(p * texel_density) + 0.5) / texel_density;
+
+	vec2 q = p;
+	float lod = 1.0 - smoothstep(0.002, 0.05, length(fwidth(p)));
+	float grit = (value_noise(p * 82.0)-0.5) * lod;
+	float pits = smoothstep(0.71,0.96,value_noise(p*24.0));
 
 	float n1 = value_noise(q * 0.8);
 	float n2 = value_noise(q * 2.7 + 13.0);
@@ -55,7 +55,10 @@ void fragment() {
 	float seam = 1.0 - smoothstep(0.0, seam_width, min(edge.x, edge.y));
 	col = mix(col, dark_color * 0.45, seam);
 
+	col *= 1.0 + grit*0.52 - pits*0.28;
+	vec2 bump = vec2(dFdx(grit - pits*0.4), dFdy(grit - pits*0.4));
+	NORMAL = normalize(NORMAL + vec3(bump*0.14, 0.0));
 	ALBEDO = col;
-	ROUGHNESS = 0.94 - 0.08 * grain;
+	ROUGHNESS = clamp(0.77 - 0.46*stain + 0.15*grit + 0.2*seam, 0.21, 0.98);
 	METALLIC = 0.0;
 }

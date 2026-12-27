@@ -28,6 +28,13 @@ var _weapon_wheel: Control
 
 
 func _ready() -> void:
+	$TitleLabel.hide()
+	add_child(preload("res://scripts/camera_overlay.gd").new())
+	_mode_label.position.x = 33
+	_mode_label.add_theme_color_override("font_color", Color("bdcbd3"))
+	_score_label.add_theme_font_size_override("font_size", 20)
+	_score_label.add_theme_color_override("font_color", Color("e1e9ed"))
+	_score_label.offset_right = -33
 	_build_ammo_counter()
 	_build_weapon_wheel()
 	var player := get_node_or_null(player_path)
@@ -69,6 +76,7 @@ func _on_network_event(_arg = null) -> void:
 
 ## Название текущего оружия (обновляется при свободном выборе в тире).
 func set_weapon_name(text: String) -> void:
+	_weapon_reloading = false
 	_weapon_name = text
 	_refresh_ammo()
 
@@ -85,8 +93,8 @@ func _build_ammo_counter() -> void:
 	_ammo_counter.anchor_bottom = 1.0
 	_ammo_counter.offset_left = -24.0 - AMMO_COUNTER.PANEL_SIZE.x
 	_ammo_counter.offset_right = -24.0
-	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
-	_ammo_counter.offset_bottom = -60.0
+	_ammo_counter.offset_top = -26.0 - AMMO_COUNTER.PANEL_SIZE.y
+	_ammo_counter.offset_bottom = -26.0
 
 
 # --- Колесо выбора оружия (B) ---
@@ -188,7 +196,7 @@ func _on_aim_mode_changed(_mode: int) -> void:
 	if _mode_label == null:
 		return
 	_mode_label.text = "ПРИЦЕЛ · ЗУМ"
-	_mode_label.modulate = Color(0.85, 0.83, 0.78)
+	_mode_label.modulate = Color.WHITE
 
 
 func _format_score() -> String:

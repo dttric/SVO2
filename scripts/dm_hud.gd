@@ -19,7 +19,6 @@ const WEAPON_WHEEL = preload("res://scripts/weapon_wheel.gd")
 @export var player_path: NodePath = ^"../Player"
 
 var _crosshair: Control
-var _title_label: Label
 var _match_label: Label
 var _scoreboard_label: Label
 var _killfeed_label: Label
@@ -85,7 +84,7 @@ func _build_health_widget() -> void:
 	_hp_widget.anchor_top = 1.0
 	_hp_widget.anchor_right = 1.0
 	_hp_widget.anchor_bottom = 1.0
-	var ammo_top := -60.0 - AMMO_COUNTER.PANEL_SIZE.y
+	var ammo_top := -26.0 - AMMO_COUNTER.PANEL_SIZE.y
 	var widget_bottom := ammo_top - 12.0
 	_hp_widget.offset_left = -24.0 - HP_INDICATOR.CARD_SIZE.x
 	_hp_widget.offset_right = -24.0
@@ -189,10 +188,12 @@ void fragment() {
 	_head_overlay.material = material
 	_head_overlay.visible = false
 	add_child(_head_overlay)
+
+
 func _build_hud() -> void:
-	_title_label = _make_label("SVO2 // ДЕЗМАТЧ", 22, UIStyle.COLOR_ACCENT, 8)
-	_title_label.position = Vector2(28, 22)
-	add_child(_title_label)
+	var overlay := preload("res://scripts/camera_overlay.gd").new()
+	overlay.mode = "ДЕЗМАТЧ"
+	add_child(overlay)
 
 	_match_label = _make_label("", 15, UIStyle.COLOR_TEXT, 6)
 	_match_label.position = Vector2(28, 52)
@@ -201,13 +202,16 @@ func _build_hud() -> void:
 	_scoreboard_label = _make_label("", 16, UIStyle.COLOR_TEXT, 6)
 	_scoreboard_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_scoreboard_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_scoreboard_label.position = Vector2(-380, 22)
+	_scoreboard_label.offset_left = -385
+	_scoreboard_label.offset_top = 25
 	_scoreboard_label.size = Vector2(352, 170)
 	add_child(_scoreboard_label)
 
 	_killfeed_label = _make_label("", 15, Color(0.86, 0.82, 0.72), 6)
 	_killfeed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_killfeed_label.position = Vector2(900, 200)
+	_killfeed_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_killfeed_label.offset_left = -385
+	_killfeed_label.offset_top = 200
 	_killfeed_label.size = Vector2(352, 140)
 	add_child(_killfeed_label)
 
@@ -220,8 +224,8 @@ func _build_hud() -> void:
 	_ammo_counter.anchor_bottom = 1.0
 	_ammo_counter.offset_left = -24.0 - AMMO_COUNTER.PANEL_SIZE.x
 	_ammo_counter.offset_right = -24.0
-	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
-	_ammo_counter.offset_bottom = -60.0
+	_ammo_counter.offset_top = -26.0 - AMMO_COUNTER.PANEL_SIZE.y
+	_ammo_counter.offset_bottom = -26.0
 
 
 	_respawn_label = _make_label("", 18, Color(0.95, 0.6, 0.4), 6)

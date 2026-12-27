@@ -1,4 +1,4 @@
-﻿extends PanelContainer
+extends PanelContainer
 
 ## Панель настроек (используется в главном меню и в меню паузы).
 ## Строит элементы по списку параметров, сразу применяет изменения через
@@ -13,11 +13,10 @@ const UIStyle = preload("res://scripts/ui_style.gd")
 const FALLBACK_DEFAULTS := {
 	"mouse_sensitivity": 0.0022,
 	"fov": 105.0,
-	"ps1_filter": true,
-	"lens_distortion": 0.28,
-	"chromatic_aberration": 0.0015,
+	"lens_distortion": 0.16,
+	"chromatic_aberration": 0.00055,
 	"vignette": 0.7,
-	"film_grain": 0.025,
+	"film_grain": 0.012,
 	"auto_reload": false,
 	"sfx_volume": 0.8,
 	"fullscreen": false,
@@ -66,7 +65,6 @@ func _build() -> void:
 		func(v: float) -> String: return "%d°" % int(round(v)))
 	_add_slider("sfx_volume", "ГРОМКОСТЬ ЗВУКА", 0.0, 1.0, 0.05,
 		func(v: float) -> String: return "%d%%" % int(round(v * 100.0)))
-	_add_check("ps1_filter", "РЕТРО-ФИЛЬТР PS1 (ПИКСЕЛИ + ДИЗЕРИНГ)")
 	_add_slider("lens_distortion", "ДИСТОРСИЯ ОБЪЕКТИВА", 0.0, 0.6, 0.01,
 		func(v: float) -> String: return "%.2f" % v)
 	_add_slider("chromatic_aberration", "ХРОМАТИЧЕСКАЯ АБЕРРАЦИЯ", 0.0, 0.012, 0.0005,

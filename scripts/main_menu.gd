@@ -1,7 +1,7 @@
 extends Control
 
 ## Главное меню игры: «Стрельбище», «Сетевая игра», «Настройки», «Выход».
-## Тёмный PS1-фон рисуется шейдером menu_background, интерфейс строится кодом.
+## Тёмный фон рисуется шейдером menu_background, 3D-персонажи — menu_cast, интерфейс строится кодом.
 
 const MENU_BG_SHADER := preload("res://shaders/menu_background.gdshader")
 const UIStyle = preload("res://scripts/ui_style.gd")
@@ -29,6 +29,7 @@ func _ready() -> void:
 	_online = get_node_or_null("/root/Online")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_background()
+	add_child(preload("res://scripts/menu_cast.gd").new())
 	_build_menu()
 	_build_settings()
 	_build_network()
@@ -81,22 +82,22 @@ func _build_menu() -> void:
 
 	var title := Label.new()
 	title.text = "SVO2"
-	UIStyle.style_title(title, 128, Color(0.84, 0.81, 0.72))
+	UIStyle.style_title(title, 112, Color("edf1f2"))
 	column.add_child(title)
 
 	var subtitle := Label.new()
-	subtitle.text = "ТАКТИЧЕСКИЙ ТИР И ДЕЗМАТЧ // BODYCAM"
+	subtitle.text = "ОПЕРАТИВНАЯ КАМЕРА   /   01"
 	UIStyle.style_label(subtitle, 21, UIStyle.COLOR_ACCENT)
 	column.add_child(subtitle)
 
 	var tag := Label.new()
-	tag.text = "ТЁМНЫЙ РЕАЛИЗМ · ГРАФИКА УРОВНЯ PS1 · СОВРЕМЕННОЕ РАЗРЕШЕНИЕ"
+	tag.text = "СТРЕЛЬБИЩЕ     /     ДЕЗМАТЧ     /     СЕТЬ"
 	UIStyle.style_label(tag, 14, UIStyle.COLOR_TEXT_DIM)
 	column.add_child(tag)
 
 	var line := ColorRect.new()
-	line.color = Color(0.3, 0.27, 0.21, 1.0)
-	line.custom_minimum_size = Vector2(420, 2)
+	line.color = Color("59666f")
+	line.custom_minimum_size = Vector2(380, 1)
 	line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	column.add_child(line)
 
@@ -135,7 +136,14 @@ func _make_button(text: String, callback: Callable) -> Button:
 	button.text = text
 	button.custom_minimum_size = Vector2(380, 48)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	UIStyle.style_button(button, 22)
+	UIStyle.style_button(button, 19)
+	var focus := UIStyle.make_box(Color("e4eaed"), Color.TRANSPARENT, 0, 20, 10)
+	focus.border_width_left = 5
+	focus.border_color = Color("ff5948")
+	for state in ["hover", "focus", "pressed"]:
+		button.add_theme_stylebox_override(state, focus)
+		button.add_theme_color_override("font_" + state + "_color", Color("11161a"))
+	button.add_theme_stylebox_override("normal", UIStyle.make_box(Color("141a20c9"), Color("42505b"), 1, 24, 9))
 	button.pressed.connect(callback)
 	return button
 

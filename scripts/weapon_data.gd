@@ -12,7 +12,7 @@ const DEFAULT_ORDER: Array[String] = ["pistol", "smg", "shotgun", "rifle", "snip
 ## Резервная копия на случай, если data/weapons.json отсутствует или повреждён.
 const FALLBACK_WEAPONS := {
 	"pistol": {
-		"name": "Пистолет P-9", "category": "ПИСТОЛЕТЫ", "slot": "secondary", "price": 0,
+		"name": "Пистолет P-9", "category": "ПИСТОЛЕТЫ", "slot": "secondary",
 		"damage": 18.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 0.85, "move_spread_deg": 0.9, "air_spread_deg": 2.4, "automatic": false,
 		"head_multiplier": 3.0, "fire_rate": 5.5, "magazine": 12, "reserve": 36,
@@ -22,7 +22,7 @@ const FALLBACK_WEAPONS := {
 		"sound": {"profile": "pistol", "shell": "pistol", "loudness_db": -3.0, "pitch": 1.0},
 	},
 	"smg": {
-		"name": "ПП «Вектор»", "category": "ПИСТОЛЕТЫ-ПУЛЕМЁТЫ", "slot": "primary", "price": 800,
+		"name": "ПП «Вектор»", "category": "ПИСТОЛЕТЫ-ПУЛЕМЁТЫ", "slot": "primary",
 		"damage": 16.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 1.15, "move_spread_deg": 1.2, "air_spread_deg": 2.8, "automatic": true,
 		"head_multiplier": 1.7, "fire_rate": 11.0, "magazine": 25, "reserve": 75,
@@ -32,7 +32,7 @@ const FALLBACK_WEAPONS := {
 		"sound": {"profile": "smg", "shell": "smg", "loudness_db": -7.0, "pitch": 1.0},
 	},
 	"shotgun": {
-		"name": "Дробовик «Кулак»", "category": "ДРОБОВИКИ", "slot": "primary", "price": 1000,
+		"name": "Дробовик «Кулак»", "category": "ДРОБОВИКИ", "slot": "primary",
 		"damage": 12.0, "pellets": 8, "spread_deg": 3.4,
 		"hip_spread_deg": 0.55, "move_spread_deg": 0.8, "air_spread_deg": 2.0, "automatic": true,
 		"head_multiplier": 1.5, "fire_rate": 1.3, "magazine": 6, "reserve": 24,
@@ -42,7 +42,7 @@ const FALLBACK_WEAPONS := {
 		"sound": {"profile": "shotgun", "shell": "shotgun", "loudness_db": 1.5, "pitch": 1.0},
 	},
 	"rifle": {
-		"name": "Винтовка АК", "category": "ВИНТОВКИ", "slot": "primary", "price": 1600,
+		"name": "Винтовка АК", "category": "ВИНТОВКИ", "slot": "primary",
 		"damage": 30.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 1.05, "move_spread_deg": 1.1, "air_spread_deg": 2.9, "automatic": true,
 		"head_multiplier": 2.5, "fire_rate": 8.0, "magazine": 30, "reserve": 90,
@@ -52,7 +52,7 @@ const FALLBACK_WEAPONS := {
 		"sound": {"profile": "rifle", "shell": "rifle", "loudness_db": 0.5, "pitch": 1.0},
 	},
 	"sniper": {
-		"name": "Снайперка СВ", "category": "СНАЙПЕРСКИЕ ВИНТОВКИ", "slot": "primary", "price": 2400,
+		"name": "Снайперка СВ", "category": "СНАЙПЕРСКИЕ ВИНТОВКИ", "slot": "primary",
 		"damage": 80.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 2.3, "move_spread_deg": 1.8, "air_spread_deg": 4.5, "automatic": true,
 		"head_multiplier": 3.0, "fire_rate": 0.9, "magazine": 5, "reserve": 20,
@@ -110,7 +110,6 @@ static func _normalize(id: String, entry: Dictionary) -> Dictionary:
 	w["name"] = str(w.get("name", id))
 	w["category"] = str(w.get("category", "ОРУЖИЕ"))
 	w["slot"] = str(w.get("slot", "primary"))
-	w["price"] = int(w.get("price", 0))
 	w["damage"] = float(w.get("damage", 20.0))
 	w["pellets"] = maxi(1, int(w.get("pellets", 1)))
 	w["spread_deg"] = maxf(float(w.get("spread_deg", 0.0)), 0.0)

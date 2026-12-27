@@ -1,14 +1,13 @@
 shader_type canvas_item;
 render_mode unshaded;
 
-// Фон главного меню в духе PS1: тёмный градиент, медленный туман,
-// пикселизация до виртуального низкого разрешения и дизеринг Байера.
+// Фон главного меню: тёмный градиент, медленный туман, далёкая полоса света,
+// виньетка и плёночное зерно (без пикселизации и дизеринга).
 
 uniform vec3 color_top : source_color = vec3(0.015, 0.02, 0.025);
 uniform vec3 color_bottom : source_color = vec3(0.05, 0.05, 0.046);
 uniform vec3 fog_color : source_color = vec3(0.12, 0.115, 0.1);
 uniform float aspect = 1.7777778;
-uniform float virtual_height : hint_range(120.0, 720.0) = 240.0;
 uniform float grain_amount : hint_range(0.0, 0.3) = 0.06;
 
 float hash21(vec2 p) {
@@ -28,19 +27,8 @@ float value_noise(vec2 p) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float bayer2(vec2 a) {
-	a = floor(a);
-	return fract(a.x / 2.0 + a.y * a.y * 0.75);
-}
-
-float bayer4(vec2 a) {
-	return bayer2(a * 0.5) * 0.25 + bayer2(a);
-}
-
 void fragment() {
-	vec2 virtual_pixels = vec2(floor(virtual_height * aspect + 0.5), virtual_height);
-	vec2 vpix = floor(UV * virtual_pixels);
-	vec2 puv = (vpix + 0.5) / virtual_pixels;
+	vec2 puv = UV;
 
 	vec3 col = mix(color_top, color_bottom, smoothstep(0.0, 1.0, puv.y));
 
@@ -58,12 +46,8 @@ void fragment() {
 	vec2 d = puv - vec2(0.5);
 	col *= 1.0 - dot(d, d) * 1.1;
 
-	// Дизеринг и квантование PS1.
-	float dither = bayer4(vpix);
-	col = floor(max(col, vec3(0.0)) * 24.0 + dither) / 24.0;
-
 	// Зерно.
-	col += (hash21(vpix + floor(TIME * 10.0)) - 0.5) * grain_amount;
+	col += (hash21(floor(FRAGCOORD.xy) + floor(TIME * 10.0)) - 0.5) * grain_amount;
 
 	COLOR = vec4(max(col, vec3(0.0)), 1.0);
 }

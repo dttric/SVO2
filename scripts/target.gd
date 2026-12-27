@@ -34,12 +34,18 @@ var _base_position: Vector3
 var _elapsed: float = 0.0
 var _dead: bool = false
 var _flash_time_left: float = 0.0
+var _hinge := Node3D.new()
 var _punch_tween: Tween
 var _mp_target_position: Vector3 = Vector3.ZERO
 var _mp_has_position: bool = false
 
 
 func _ready() -> void:
+	# The steel plate pivots at its lower edge, independently of the stand.
+	_visual.add_child(_hinge)
+	_hinge.position.y = -0.65
+	_board.reparent(_hinge)
+	$Visual/Backing.reparent(_hinge)
 	_health = max_health
 	_base_position = global_position
 	_elapsed = move_phase
@@ -121,7 +127,10 @@ func _become_dead_remote() -> void:
 	if _punch_tween != null and _punch_tween.is_valid():
 		_punch_tween.kill()
 	var tween := create_tween()
-	tween.tween_property(_visual, "scale", Vector3(1.25, 0.0, 1.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tween.tween_property(_hinge, "rotation:x", -1.60, 0.31).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(_stop_plate)
+	tween.tween_property(_hinge, "rotation:x", -1.48, 0.055)
+	tween.tween_property(_hinge, "rotation:x", -PI * 0.5, 0.09)
 
 
 func _become_alive_remote() -> void:
@@ -130,9 +139,9 @@ func _become_alive_remote() -> void:
 	_collision.set_deferred("disabled", false)
 	if _punch_tween != null and _punch_tween.is_valid():
 		_punch_tween.kill()
-	_visual.scale = Vector3(1.25, 0.0, 1.0)
+	_hinge.rotation.x = -PI * 0.5
 	var tween := create_tween()
-	tween.tween_property(_visual, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_hinge, "rotation:x", 0.0, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _flash() -> void:
@@ -142,9 +151,9 @@ func _flash() -> void:
 
 	if _punch_tween != null and _punch_tween.is_valid():
 		_punch_tween.kill()
-	_visual.scale = Vector3(1.12, 0.9, 1.0)
+	_hinge.rotation.x = -0.11
 	_punch_tween = create_tween()
-	_punch_tween.tween_property(_visual, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_punch_tween.tween_property(_hinge, "rotation:x", 0.0, 0.21).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _die() -> void:
@@ -153,7 +162,10 @@ func _die() -> void:
 	if _punch_tween != null and _punch_tween.is_valid():
 		_punch_tween.kill()
 	var tween := create_tween()
-	tween.tween_property(_visual, "scale", Vector3(1.25, 0.0, 1.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tween.tween_property(_hinge, "rotation:x", -1.60, 0.31).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(_stop_plate)
+	tween.tween_property(_hinge, "rotation:x", -1.48, 0.055)
+	tween.tween_property(_hinge, "rotation:x", -PI * 0.5, 0.09)
 	if respawn_time > 0.0:
 		tween.tween_callback(_respawn_after_delay)
 	else:
@@ -167,6 +179,11 @@ func _respawn_after_delay() -> void:
 	_dead = false
 	_health = max_health
 	_collision.set_deferred("disabled", false)
-	_visual.scale = Vector3(1.25, 0.0, 1.0)
+	_hinge.rotation.x = -PI * 0.5
 	var tween := create_tween()
-	tween.tween_property(_visual, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_hinge, "rotation:x", 0.0, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func _stop_plate() -> void:
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("play_3d_named"):
+		sfx.play_3d_named("hit_metal", global_position, -9.0, 0.66, 6.0, 52.0)

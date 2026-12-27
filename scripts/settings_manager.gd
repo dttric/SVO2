@@ -1,4 +1,4 @@
-﻿extends Node
+extends Node
 
 ## Глобальный менеджер настроек (autoload "Settings").
 ## Хранит значения, сохраняет их в user://settings.cfg и сообщает сценам об изменениях.
@@ -11,11 +11,10 @@ const SECTION := "settings"
 const DEFAULTS := {
 	"mouse_sensitivity": 0.0022,
 	"fov": 105.0,
-	"ps1_filter": true,
-	"lens_distortion": 0.28,
-	"chromatic_aberration": 0.0015,
+	"lens_distortion": 0.16,
+	"chromatic_aberration": 0.00055,
 	"vignette": 0.7,
-	"film_grain": 0.025,
+	"film_grain": 0.012,
 	"auto_reload": false,
 	"sfx_volume": 0.8,
 	"fullscreen": false,

@@ -79,6 +79,8 @@ const SHOT_PROFILES := {
 }
 
 var _profile_cache: Dictionary = {}
+var _room: AudioStreamPlayer
+var _last_index: Dictionary = {}
 var _sample_sets: Dictionary = {}
 var _samples_loaded: bool = false
 
@@ -107,7 +109,7 @@ func _ready() -> void:
 	set_environment("menu")
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if _echo_events.is_empty():
 		return
 	var i := 0
@@ -117,7 +119,7 @@ func _process(delta: float) -> void:
 		if float(event["left"]) <= 0.0:
 			_echo_events.remove_at(i)
 			if bool(event.get("is_3d", false)):
-				_play_on_3d(event["stream"], event["pos"], float(event["vol"]), float(event["pitch"]), 7.0, 85.0)
+				_play_on_3d(event["stream"], event["pos"], float(event["vol"]), float(event["pitch"]), 7.0, float(event.get("range",85.0)))
 			else:
 				_play_on_2d(event["stream"], float(event["vol"]), float(event["pitch"]))
 		else:
@@ -135,6 +137,9 @@ func _exit_tree() -> void:
 			player.stop()
 			player.stream = null
 	_echo_events.clear()
+	if _room:
+		_room.stop()
+		_room.stream = null
 
 
 func _on_setting_changed(key: String, _value) -> void:
@@ -162,6 +167,9 @@ func _ensure_buses() -> void:
 	if _reverb == null:
 		_reverb = AudioEffectReverb.new()
 		AudioServer.add_bus_effect(_sfx_bus, _reverb)
+		var limiter := AudioEffectHardLimiter.new()
+		limiter.ceiling_db = -1.5
+		AudioServer.add_bus_effect(_sfx_bus, limiter)
 
 
 func _apply_volume() -> void:
@@ -180,6 +188,20 @@ func _apply_volume() -> void:
 ## Профиль эха/реверберации: "menu", "range" (тир) или "deathmatch".
 func set_environment(environment: String) -> void:
 	_environment = environment
+	_echo_events.clear()
+	if _room == null:
+		_room = AudioStreamPlayer.new()
+		_room.bus = BUS_SFX
+		var air := load("res://sounds/foley/air.ogg") as AudioStreamOggVorbis
+		air.loop = true
+		_room.stream = air
+		add_child(_room)
+	if environment == "menu":
+		_room.stop()
+	else:
+		_room.volume_db = -26.0 if environment == "range" else -29.0
+		if not _room.playing:
+			_room.play()
 	if _reverb == null:
 		return
 	var config: Dictionary = ENVIRONMENTS.get(environment, ENVIRONMENTS["menu"])
@@ -229,12 +251,21 @@ func prepare_weapon(_weapon_id: String) -> void:
 
 
 ## Выстрел игрока (2D): случайный вариант сэмпла + громкость/питч профиля + эхо.
+func _pick(key: String, variants: Array) -> Dictionary:
+	var last := int(_last_index.get(key, -1))
+	var index := randi_range(0, variants.size() - 1)
+	if index == last and variants.size() > 1:
+		index = (last + randi_range(1, variants.size() - 1)) % variants.size()
+	_last_index[key] = index
+	return variants[index]
+
+
 func play_gunshot(weapon_id: String, volume_db_offset: float = 0.0) -> void:
 	var variants: Array = _sample_sets.get("shot_" + weapon_id, [])
 	if variants.is_empty():
 		return
 	var profile := get_profile(weapon_id)
-	var variant: Dictionary = variants[randi() % variants.size()]
+	var variant := _pick("shot_" + weapon_id, variants)
 	var volume := float(profile.get("loudness_db", -3.0)) + volume_db_offset + randf_range(-0.6, 0.6)
 	var pitch := float(profile.get("pitch", 1.0)) * randf_range(0.985, 1.015)
 	_play_on_2d(variant["stream"], volume, pitch)
@@ -247,35 +278,35 @@ func play_gunshot_3d(weapon_id: String, position: Vector3, volume_db_offset: flo
 	if variants.is_empty():
 		return
 	var profile := get_profile(weapon_id)
-	var variant: Dictionary = variants[randi() % variants.size()]
+	var variant := _pick("shot_" + weapon_id, variants)
 	var volume := float(profile.get("loudness_db", -3.0)) + volume_db_offset - 4.0 + randf_range(-0.6, 0.6)
 	var pitch := float(profile.get("pitch", 1.0)) * randf_range(0.985, 1.015)
 	var loudness := float(profile.get("loudness_db", -3.0))
 	var max_distance := clampf(60.0 + loudness * 3.0, 35.0, 90.0)
-	_play_on_3d(variant["stream"], position, volume, pitch, 7.0, max_distance)
-	_schedule_echoes(variant["stream"], volume, pitch, profile, true, position)
+	var listener := get_viewport().get_camera_3d()
+	var delay := position.distance_to(listener.global_position) / 343.0 if listener else 0.0
+	_echo_events.append({"left": delay, "stream": variant.stream, "vol": volume, "pitch": pitch, "is_3d": true, "pos": position, "range": max_distance})
+	_schedule_echoes(variant["stream"], volume, pitch, profile, true, position, delay)
 
 
 ## Ставит в очередь затухающие эхо-повторы выстрела (эхо помещения + раскат).
-func _schedule_echoes(stream: AudioStream, volume_db: float, pitch: float, profile: Dictionary, is_3d: bool, position: Vector3) -> void:
+func _schedule_echoes(_stream: AudioStream, volume_db: float, pitch: float, profile: Dictionary, is_3d: bool, position: Vector3, delay := 0.0) -> void:
 	var echo := float(profile.get("echo", 0.0))
 	var count := int(profile.get("echo_count", 0))
 	if echo <= 0.01 or count <= 0 or _environment == "menu":
 		return
-	var spacing := maxf(float(profile.get("echo_spacing", 0.1)), 0.03)
-	# В дезматче помещение меньше — эхо чуть тише, чем в тире.
-	var env_gain := 1.0 if _environment == "range" else 0.8
-	for k in count:
-		var tap := echo * env_gain * pow(0.52, float(k))
-		var tap_db := volume_db + linear_to_db(maxf(tap, 0.001)) - 1.5
-		_echo_events.append({
-			"left": spacing * float(k + 1),
-			"stream": stream,
-			"vol": tap_db,
-			"pitch": pitch * (0.98 - 0.025 * float(k)),
-			"is_3d": is_3d,
-			"pos": position,
-		})
+	var stream := get_stream_by_name("tail_" + str(profile.id))
+	if stream == null:
+		return
+	var room_gain := 1.0 if _environment == "range" else 0.68
+	_echo_events.append({
+		"left": delay + (randf_range(0.026, 0.044) if _environment == "range" else randf_range(0.018, 0.029)),
+		"stream": stream,
+		"vol": volume_db + linear_to_db(echo * room_gain) - 6.0,
+		"pitch": pitch * randf_range(0.94,1.02),
+		"is_3d": is_3d,
+		"pos": position,
+	})
 
 
 ## Именованный звук из 2D-пула (механика, перезарядка, смена оружия и т.п.).
@@ -283,7 +314,7 @@ func play_2d_named(stream_name: String, volume_db: float = 0.0, pitch: float = 1
 	var variants: Array = _sample_sets.get(stream_name, [])
 	if variants.is_empty():
 		return
-	var variant: Dictionary = variants[randi() % variants.size()]
+	var variant := _pick(stream_name, variants)
 	_play_on_2d(variant["stream"], volume_db + float(variant.get("vol", 0.0)), pitch * float(variant.get("pitch", 1.0)))
 
 
@@ -292,7 +323,7 @@ func play_3d_named(stream_name: String, position: Vector3, volume_db: float = 0.
 	var variants: Array = _sample_sets.get(stream_name, [])
 	if variants.is_empty():
 		return
-	var variant: Dictionary = variants[randi() % variants.size()]
+	var variant := _pick(stream_name, variants)
 	_play_on_3d(variant["stream"], position, volume_db + float(variant.get("vol", 0.0)), pitch * float(variant.get("pitch", 1.0)), unit_size, max_distance)
 
 
@@ -304,26 +335,24 @@ func play_dry_fire(pitch: float = 1.0, weapon_id: String = "") -> void:
 
 
 ## Шаги игрока по бетону/плитке: темп и громкость зависят от бега и приседа.
-func play_footstep(sprinting: bool = false, crouch_blend: float = 0.0) -> void:
-	var variants: Array = _sample_sets.get("footstep", [])
-	if variants.is_empty():
-		return
-	var crouched := clampf(crouch_blend, 0.0, 1.0)
-	var volume := -4.0 if sprinting else -7.0
-	volume = lerpf(volume, -12.0, crouched) + randf_range(-0.8, 0.8)
-	var pitch := randf_range(0.95, 1.05) * lerpf(1.0, 0.9, crouched)
-	var variant: Dictionary = variants[randi() % variants.size()]
-	_play_on_2d(variant["stream"], volume, pitch)
+func floor_key(body: Object) -> String:
+	if body == null:
+		return "boot"
+	var surface := str(body.get_meta("surface", "concrete"))
+	return "boot" if surface == "concrete" else "step_" + surface
 
 
-## Приземление после прыжка/падения: тяжёлый глухой шаг.
-func play_landing(fall_speed: float) -> void:
-	var variants: Array = _sample_sets.get("footstep", [])
-	if variants.is_empty():
-		return
-	var variant: Dictionary = variants[randi() % variants.size()]
-	var volume := clampf(-9.0 + fall_speed * 0.55, -9.0, -2.0)
-	_play_on_2d(variant["stream"], volume, randf_range(0.78, 0.86))
+func play_footstep(sprinting := false, crouch_blend := 0.0, body: Object = null) -> void:
+	var volume := lerpf(-5.0 if sprinting else -9.0, -17.0, crouch_blend)
+	var pitch := randf_range(0.94,1.05) * (1.09 if sprinting else 1.0)
+	play_2d_named(floor_key(body), volume + randf_range(-1,1), pitch)
+	play_2d_named("gear", volume - (9.0 if sprinting else 14.0), randf_range(0.88,1.17))
+
+
+func play_landing(fall_speed: float, body: Object = null) -> void:
+	var volume := clampf(-12.0 + fall_speed, -11.0, -2.0)
+	play_2d_named(floor_key(body), volume, randf_range(0.78,0.88))
+	play_2d_named("gear", volume - 6.0, 0.82)
 
 
 ## Короткий хитмаркер при попадании по мишени или игроку (щелчок + звонкий тик).
@@ -356,7 +385,13 @@ func _ensure_samples_loaded() -> void:
 	if _samples_loaded:
 		return
 	_samples_loaded = true
+	for key in ["gear", "boot", "step_metal", "step_wood", "hit_metal", "hit_concrete", "hit_wood"]:
+		var paths := []
+		for i in (5 if key == "gear" else (4 if key == "boot" else 3)):
+			paths.append("res://sounds/foley/%s%d.ogg" % [key, i])
+		_register_set(key, paths)
 	for id in ["pistol", "smg", "shotgun", "rifle", "sniper"]:
+		_register_set("tail_" + id, ["res://sounds/foley/tail_%s.ogg" % id])
 		_register_set("shot_" + id, [
 			"res://sounds/guns/shot_%s_1.wav" % id,
 			"res://sounds/guns/shot_%s_2.wav" % id,
@@ -482,4 +517,18 @@ func _play_on_3d(stream: AudioStream, position: Vector3, volume_db: float, pitch
 	player.unit_size = unit_size
 	player.max_distance = max_distance
 	player.global_position = position
+	var camera := get_viewport().get_camera_3d()
+	if camera:
+		var ear := camera.global_position
+		var distance := ear.distance_to(position)
+		var blocked := false
+		if distance > 1.5 and Engine.is_in_physics_frame():
+			var ray := PhysicsRayQueryParameters3D.create(ear, position.move_toward(ear, 0.12), 1)
+			if camera.get_parent() is CollisionObject3D:
+				ray.exclude = [camera.get_parent().get_rid()]
+			blocked = not camera.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+		player.attenuation_filter_cutoff_hz = 1300.0 if blocked else clampf(17800.0 - distance * 240.0, 4100.0, 17800.0)
+		player.attenuation_filter_db = -35.0 if blocked else -15.0
+		if blocked:
+			player.volume_db -= 9.0
 	player.play()

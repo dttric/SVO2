@@ -143,18 +143,18 @@ func _build_casing() -> void:
 	var length: float = float(spec.get("length", 0.03))
 	var is_hull: bool = bool(spec.get("hull", false))
 
-	mass = 0.02
+	mass = 0.009 if is_hull else clampf(length * 0.18, 0.003, 0.012)
 	collision_layer = 0
 	collision_mask = 1
 	contact_monitor = true
 	max_contacts_reported = 2
-	continuous_cd = false
+	continuous_cd = true
 	can_sleep = true
 	linear_damp = 0.15
 	angular_damp = 0.5
 	var physics := PhysicsMaterial.new()
-	physics.bounce = 0.32
-	physics.friction = 0.65
+	physics.bounce = 0.21 if is_hull else 0.39
+	physics.friction = 0.63 if is_hull else 0.42
 	physics_material_override = physics
 
 	# Коллизия — цилиндр вдоль локальной оси X.

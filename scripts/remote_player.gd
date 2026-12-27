@@ -1,7 +1,22 @@
 extends Node3D
 
 ## Визуальный аватар удалённого игрока для сетевой игры.
-## Строится процедурно из низкополигональных боксов в стиле PS1 (без внешних моделей).
+const MODELS := preload("res://scripts/weapon_models.gd")
+const DATA := preload("res://scripts/weapon_data.gd")
+var _rig: Node3D
+var _model: Node3D
+var _equipped := ""
+var _pending_hits: Array[Vector3] = []
+var _phase := 0.0
+var _stride := Vector2.ZERO
+var _shot_age := 10.0
+var _flags := 0
+var _crouch := 0.0
+var _air := 0.0
+var _reload := 0.0
+var _clock := 0.0
+var _ads := 0.0
+
 ## Позиция, поворот и прицел плавно интерполируются к последнему состоянию от хоста.
 
 const HITBOX_LAYER: int = 4
@@ -108,7 +123,11 @@ func set_display_name(new_name: String) -> void:
 
 
 ## Состояние от хоста: позиция, yaw камеры, направление прицела, флаги (ADS/наклон/спринт).
-func apply_network_state(pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch: float, cam_pitch: float, _flags: int) -> void:
+func apply_network_state(pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch: float, cam_pitch: float, flags: int) -> void:
+	_flags = flags
+	var slot := ((flags >> 5) & 7) - 1
+	if slot >= 0 and slot < DATA.DEFAULT_ORDER.size():
+		_equip(DATA.DEFAULT_ORDER[slot])
 	_target_position = pos
 	_target_yaw = cam_yaw
 	_target_aim_yaw = aim_yaw
@@ -121,6 +140,13 @@ func apply_network_state(pos: Vector3, cam_yaw: float, aim_yaw: float, aim_pitch
 
 
 func _physics_process(delta: float) -> void:
+	while not _pending_hits.is_empty():
+		var start: Vector3 = _pending_hits.pop_front()
+		var end: Vector3 = _pending_hits.pop_front()
+		var ray := PhysicsRayQueryParameters3D.create(start, end + start.direction_to(end) * 0.03, 1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty() and end.distance_to(hit.position) < 0.12:
+			preload("res://scripts/surface_fx.gd").strike(hit, get_node_or_null("/root/SoundFX"), true)
 	if _flash_timer > 0.0:
 		_flash_timer -= delta
 		if _flash_timer <= 0.0 and _flash_light != null:
@@ -129,120 +155,55 @@ func _physics_process(delta: float) -> void:
 	if not _has_state:
 		return
 	var k := 1.0 - exp(-16.0 * delta)
+	var previous := global_position
 	global_position = global_position.lerp(_target_position, k)
 	rotation.y = lerp_angle(rotation.y, _target_yaw, k)
-	if _weapon != null:
-		var local_yaw := wrapf(_target_aim_yaw - _target_yaw, -PI, PI)
-		_weapon.rotation = Vector3(_target_aim_pitch, local_yaw, 0.0)
-	if _head != null:
-		_head.rotation.x = _target_pitch * 0.5
+	if visible:
+		_animate(delta, basis.inverse() * (global_position - previous))
 
 
 ## Показывает вспышку и трассер выстрела удалённого игрока и проигрывает
 ## 3D-звук выстрела его оружия в точке дула.
 func play_fire_fx(origin: Vector3, end_point: Vector3, weapon_id: String = "rifle") -> void:
+	_equip(weapon_id)
+	_shot_age = 0.0
 	if _flash_light != null:
 		_flash_light.visible = true
 		_flash_timer = 0.06
-	_spawn_tracer(origin, end_point)
+	if _pending_hits.size() < 12:
+		_pending_hits.append(origin)
+		_pending_hits.append(end_point)
+	preload("res://scripts/surface_fx.gd").puff(get_tree().current_scene, _flash_light.global_position, -_weapon.global_basis.z, "gas")
 	var sfx := get_node_or_null("/root/SoundFX")
 	if sfx != null and sfx.has_method("play_gunshot_3d"):
 		sfx.play_gunshot_3d(weapon_id, origin)
 
 
-func _spawn_tracer(from: Vector3, to: Vector3) -> void:
-	var distance := from.distance_to(to)
-	if distance < 0.1:
-		return
-	var fade_time := 0.16
-	var tracer_mesh := BoxMesh.new()
-	tracer_mesh.size = Vector3(0.018, 0.018, distance)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(1.0, 0.8, 0.36, 0.85)
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tracer_mesh.material = material
-
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = tracer_mesh
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var parent: Node = null
-	if get_tree() != null:
-		parent = get_tree().current_scene
-	if parent == null:
-		parent = get_parent()
-	if parent == null:
-		return
-	parent.add_child(tracer)
-
-	var direction := (to - from).normalized()
-	var up := Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT
-	tracer.global_transform = Transform3D(Basis.looking_at(direction, up), (from + to) * 0.5)
-	# Плавное затухание яркости и сужение трассера, затем удаление.
-	var tween := tracer.create_tween()
-	tween.set_parallel(true)
-	tween.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	tween.tween_property(material, "albedo_color:a", 0.0, fade_time)
-	tween.tween_property(tracer, "scale", Vector3(0.12, 0.12, 1.0), fade_time)
-	tween.chain().tween_callback(tracer.queue_free)
-
-
-# --- Процедурная низкополигональная модель бойца ---
-
 func _build_visual() -> void:
 	_built = true
-	var mat_olive := _make_material(Color(0.2, 0.22, 0.17), 0.9)
-	var mat_dark := _make_material(Color(0.09, 0.095, 0.09), 0.85)
-	var mat_skin := _make_material(Color(0.46, 0.36, 0.28), 0.9)
-	var mat_metal := _make_material(Color(0.1, 0.105, 0.11), 0.5, 0.55)
-	var mat_tan := _make_material(Color(0.34, 0.28, 0.18), 0.75)
-
 	_body = Node3D.new()
-	_body.name = "Body"
 	add_child(_body)
-
-	# Ноги и ботинки.
-	_add_box(_body, Vector3(0.16, 0.8, 0.18), Vector3(-0.11, 0.4, 0.0), mat_dark)
-	_add_box(_body, Vector3(0.16, 0.8, 0.18), Vector3(0.11, 0.4, 0.0), mat_dark)
-	_add_box(_body, Vector3(0.17, 0.12, 0.26), Vector3(-0.11, 0.06, -0.03), mat_metal)
-	_add_box(_body, Vector3(0.17, 0.12, 0.26), Vector3(0.11, 0.06, -0.03), mat_metal)
-
-	# Торс, куртка и разгрузочный жилет.
-	_add_box(_body, Vector3(0.44, 0.62, 0.24), Vector3(0.0, 1.11, 0.0), mat_olive)
-	_add_box(_body, Vector3(0.47, 0.34, 0.29), Vector3(0.0, 1.15, 0.0), mat_dark)
-
-	# Голова и каска.
-	_head = Node3D.new()
-	_head.name = "Head"
-	_head.position = Vector3(0.0, 1.5, 0.0)
-	_body.add_child(_head)
-	_add_box(_head, Vector3(0.22, 0.24, 0.22), Vector3(0.0, 0.1, 0.0), mat_skin)
-	_add_box(_head, Vector3(0.27, 0.14, 0.27), Vector3(0.0, 0.22, 0.0), mat_olive)
-
-	# Руки, вытянутые к оружию.
-	_add_box(_body, Vector3(0.12, 0.14, 0.46), Vector3(-0.24, 1.25, -0.14), mat_olive)
-	_add_box(_body, Vector3(0.12, 0.14, 0.42), Vector3(0.22, 1.2, -0.2), mat_olive)
-
-	# Оружие (собственная ось: -Z — дуло).
+	_rig = MODELS.avatar(peer_id).instantiate()
+	preload("res://scripts/facility.gd").dress(_rig)
+	add_child(_rig)
+	_head = _rig.get_node("Head")
+	for side in ["Left", "Right"]:
+		for part in ["Upper", "Sleeve"]:
+			var mesh := _rig.get_node(part).duplicate()
+			mesh.name = side + part
+			_rig.add_child(mesh)
+	_rig.get_node("Upper").hide()
+	_rig.get_node("Sleeve").hide()
 	_weapon = Node3D.new()
-	_weapon.name = "Weapon"
-	_weapon.position = Vector3(0.14, 1.23, -0.25)
-	_body.add_child(_weapon)
-	_add_box(_weapon, Vector3(0.06, 0.09, 0.42), Vector3(0.0, 0.0, -0.05), mat_metal)
-	_add_box(_weapon, Vector3(0.065, 0.075, 0.24), Vector3(0.0, 0.0, -0.32), mat_tan)
-	_add_box(_weapon, Vector3(0.04, 0.04, 0.22), Vector3(0.0, 0.015, -0.5), mat_metal)
-	_add_box(_weapon, Vector3(0.05, 0.09, 0.07), Vector3(0.0, -0.08, 0.08), mat_dark)
-
-	var muzzle := Marker3D.new()
-	muzzle.position = Vector3(0.0, 0.015, -0.62)
-	_weapon.add_child(muzzle)
-
+	_rig.add_child(_weapon)
 	_flash_light = OmniLight3D.new()
 	_flash_light.light_color = Color(1.0, 0.78, 0.42)
 	_flash_light.light_energy = 2.4
 	_flash_light.omni_range = 6.0
 	_flash_light.visible = false
-	muzzle.add_child(_flash_light)
+	_weapon.add_child(_flash_light)
+	_equip("rifle")
+	_animate(0.0, Vector3.ZERO)
 
 	# Ник над головой (billboard).
 	_name_label = Label3D.new()
@@ -257,20 +218,103 @@ func _build_visual() -> void:
 	add_child(_name_label)
 
 
-func _make_material(color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = roughness
-	material.metallic = metallic
-	return material
+func _equip(id: String) -> void:
+	if _equipped == id or not MODELS.MODELS.has(id):
+		return
+	if _model:
+		_model.queue_free()
+	_equipped = id
+	_model = MODELS.build(id, false)
+	_weapon.add_child(_model)
+	_flash_light.position = MODELS.get_spec(id).muzzle
+	_shot_age = 10.0
+	_reload = 0.0
 
 
-func _add_box(parent: Node3D, size: Vector3, pos: Vector3, material: Material) -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh.material = material
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.position = pos
-	parent.add_child(instance)
-	return instance
+func _animate(delta: float, movement: Vector3) -> void:
+	_clock += delta
+	var before_shot := _shot_age
+	_shot_age += delta
+	if _equipped == "shotgun" and before_shot < 0.20 and _shot_age >= 0.20:
+		_mechanism("pump_shotgun")
+	if _equipped == "sniper" and before_shot < 0.14 and _shot_age >= 0.14:
+		_mechanism("sniper_bolt_cycle")
+	var sprint := (_flags & 4) != 0
+	var flying := (_flags & 16) != 0
+	_crouch = move_toward(_crouch, float((_flags & 8) != 0), delta * 6.0)
+	_air = move_toward(_air, float(flying), delta * 9.0)
+	var horizontal := Vector2(movement.x, movement.z)
+	var speed := minf(7.2, horizontal.length() / maxf(delta, 0.001))
+	var step := lerpf(1.5, 2.4, speed / 7.2)
+	var prev := _phase
+	if not flying and speed > 0.15:
+		_phase += PI * speed * delta / step
+		if floori(prev / PI) != floori(_phase / PI):
+			var audio := get_node_or_null("/root/SoundFX")
+			if audio:
+				var query := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP*0.2, global_position + Vector3.DOWN*0.3, 1)
+				var floor_hit := get_world_3d().direct_space_state.intersect_ray(query)
+				audio.play_3d_named(audio.floor_key(floor_hit.get("collider")), global_position, (-5.0 if sprint else -9.0) - 7.0 * _crouch, randf_range(0.94, 1.04), 3.0, 27.0)
+	var target := horizontal.normalized() * minf(speed / 5.0, 1.32) if not flying else Vector2.ZERO
+	_stride = _stride.lerp(target, 1.0 - exp(-12.0 * delta))
+	var bob := 0.005 * sin(_clock * 2.1) - 0.036 * absf(sin(_phase)) * _stride.length()
+	var sink := 0.47 * _crouch - bob
+	_body.scale.y = lerpf(1.0, 1.0 / 1.8, _crouch)
+	_rig.get_node("Vest").scale.y = 1.0 - 0.18 * _crouch
+	_rig.get_node("Vest").position.y = 0.83 - sink
+	_rig.get_node("Vest").rotation.x = -0.25 * _crouch
+	_head.position = Vector3(0, 1.59 - sink - 0.20 * _crouch, -0.02 - 0.19 * _crouch)
+	_head.rotation.x = _target_pitch * 0.5
+	var progress := float((_flags >> 8) & 255) / 255.0
+	var before_reload := _reload
+	_reload = lerpf(_reload, progress, 1.0 - exp(-32.0 * delta)) if progress > 0.0 else 0.0
+	_reload_cues(before_reload, _reload)
+	var tilt := sin(_reload * PI)
+	var kick := exp(-18.0 * _shot_age)
+	_ads = lerpf(_ads, float((_flags & 1) != 0), 1.0 - exp(-14.0 * delta))
+	_weapon.position = Vector3(0.105 - 0.055 * _ads, 1.33 - sink - 0.16 * _crouch + 0.065 * _ads, -0.40 - 0.10 * _crouch + kick * 0.05)
+	_weapon.rotation = Vector3(_target_aim_pitch + 0.12 * kick, wrapf(_target_aim_yaw - _target_yaw, -PI, PI), 0.62 * tilt - 0.28 * _stride.length() * float(sprint) + 0.56 * _ads * float((_flags & 2) != 0))
+	MODELS.pose(_model, _reload, (_flags >> 16) & 15, _shot_age, (_flags & (1 << 20)) != 0)
+	for sign_x in [-1, 1]:
+		var side := "Left" if sign_x < 0 else "Right"
+		var swing: float = sin(_phase) * sign_x
+		var lift := maxf(0.0, cos(_phase) * sign_x) * _stride.length()
+		var thigh := _rig.get_node(side + "Thigh") as Node3D
+		var shin := _rig.get_node(side + "Shin") as Node3D
+		thigh.position.y = 0.833 - sink
+		thigh.rotation = Vector3(-swing * _stride.y * 0.53 + 0.38 * lift + 1.15 * _crouch + 0.52 * _air, 0, swing * _stride.x * 0.35)
+		shin.rotation = thigh.rotation - Vector3(0.85 * lift + 2.27 * _crouch + 1.0 * _air, 0, 0)
+		# Keep the planted boot at floor level through the stride.
+		var knee := thigh.transform * Vector3(0, -0.398, 0)
+		var sole := knee + shin.basis * Vector3(0, -0.434, -0.041)
+		thigh.position.y += (0.105 * lift - sole.y) * (1.0 - _air)
+		shin.position = thigh.transform * Vector3(0, -0.398, 0)
+		var shoulder := Vector3(sign_x * 0.24, 1.35 - sink - 0.16 * _crouch, -0.06 - _crouch * 0.12)
+		var hand: Vector3 = _weapon.transform * _model.get_node(side).position
+		var elbow := shoulder.lerp(hand, 0.48) + Vector3(sign_x * 0.085, -0.21, 0.065)
+		MODELS.limb(_rig.get_node(side + "Upper"), shoulder, elbow)
+		MODELS.limb(_rig.get_node(side + "Sleeve"), elbow, hand)
+
+func _mechanism(key: String) -> void:
+	var sfx := get_node_or_null("/root/SoundFX")
+	if sfx != null and sfx.has_method("play_3d_named"):
+		sfx.play_3d_named(key, _weapon.global_position, -11.0, randf_range(0.97,1.03), 2.8, 24.0)
+
+
+func _reload_cues(previous: float, current: float) -> void:
+	if current <= previous:
+		return
+	if _equipped == "shotgun":
+		var shells := clampi((_flags >> 16) & 15, 1, 8)
+		for i in shells:
+			var beat := 0.08 + 0.50 * i / maxi(1, shells - 1)
+			if previous < beat and current >= beat:
+				_mechanism("shell_insert_shotgun")
+		if previous < 0.69 and current >= 0.69:
+			_mechanism("pump_shotgun")
+	else:
+		var insert := 0.16 if _equipped == "sniper" else 0.36
+		if previous < 0.06 and current >= 0.06:
+			_mechanism(_equipped + "_mag_out")
+		if previous < insert and current >= insert:
+			_mechanism(_equipped + "_mag_in")
