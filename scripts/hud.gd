@@ -4,23 +4,26 @@ extends CanvasLayer
 ## Слушает сигналы игрока (target_hit, aim_mode_changed) и оружия
 ## (ammo_changed, reload_started, reload_finished).
 
+const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
+
 @export var player_path: NodePath = ^"../Player"
 
 @onready var _score_label: Label = $ScoreLabel
 @onready var _mode_label: Label = $ModeLabel
-@onready var _ammo_label: Label = get_node_or_null("AmmoLabel")
-@onready var _weapon_label: Label = get_node_or_null("WeaponLabel")
 @onready var _net_label: Label = get_node_or_null("NetLabel")
 @onready var _crosshair: Control = $Crosshair
 
 var _score: int = 0
 var _online: Node
+var _ammo_counter: Control
 var _ammo_current: int = 0
 var _ammo_reserve: int = 0
 var _weapon_reloading: bool = false
+var _weapon_name: String = "Винтовка АК"
 
 
 func _ready() -> void:
+	_build_ammo_counter()
 	var player := get_node_or_null(player_path)
 	if player != null:
 		if player.has_signal("target_hit"):
@@ -39,9 +42,8 @@ func _ready() -> void:
 			if weapon.has_signal("reload_finished"):
 				weapon.reload_finished.connect(_on_reload_finished)
 			_weapon_reloading = bool(weapon.get("is_reloading"))
+			_weapon_name = str(weapon.get("current_weapon_name"))
 			_on_ammo_changed(int(weapon.get("current_ammo")), int(weapon.get("reserve_ammo")))
-			if _weapon_label != null:
-				_weapon_label.text = str(weapon.get("current_weapon_name"))
 	_score_label.text = _format_score()
 
 	_online = get_node_or_null("/root/Online")
@@ -61,8 +63,24 @@ func _on_network_event(_arg = null) -> void:
 
 ## Название текущего оружия (обновляется при свободном выборе в тире).
 func set_weapon_name(text: String) -> void:
-	if _weapon_label != null:
-		_weapon_label.text = text
+	_weapon_name = text
+	_refresh_ammo()
+
+
+## Тёмная панель счётчика патронов в правом нижнем углу: название оружия,
+## крупно текущий магазин, справа «запас» и «/ N».
+func _build_ammo_counter() -> void:
+	_ammo_counter = AMMO_COUNTER.new()
+	_ammo_counter.name = "AmmoCounter"
+	add_child(_ammo_counter)
+	_ammo_counter.anchor_left = 1.0
+	_ammo_counter.anchor_top = 1.0
+	_ammo_counter.anchor_right = 1.0
+	_ammo_counter.anchor_bottom = 1.0
+	_ammo_counter.offset_left = -24.0 - AMMO_COUNTER.PANEL_SIZE.x
+	_ammo_counter.offset_right = -24.0
+	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
+	_ammo_counter.offset_bottom = -60.0
 
 
 # --- Патроны и перезарядка ---
@@ -84,20 +102,10 @@ func _on_reload_finished() -> void:
 
 
 func _refresh_ammo() -> void:
-	if _ammo_label == null:
+	if _ammo_counter == null:
 		return
 	var reserve_text := "∞" if _ammo_reserve < 0 else str(_ammo_reserve)
-	if _weapon_reloading:
-		_ammo_label.text = "ПЕРЕЗАРЯДКА  %d / %s" % [_ammo_current, reserve_text]
-		_ammo_label.modulate = Color(0.86, 0.68, 0.4)
-		return
-	_ammo_label.text = "%d / %s" % [_ammo_current, reserve_text]
-	if _ammo_current <= 0:
-		_ammo_label.modulate = Color(1.0, 0.34, 0.24)
-	elif _ammo_current <= 5:
-		_ammo_label.modulate = Color(0.95, 0.72, 0.42)
-	else:
-		_ammo_label.modulate = Color(0.88, 0.86, 0.8)
+	_ammo_counter.set_state(_weapon_name, _ammo_current, reserve_text, _weapon_reloading)
 
 
 func _refresh_network() -> void:

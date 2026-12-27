@@ -15,6 +15,7 @@ const DM_RULES = preload("res://scripts/deathmatch_rules.gd")
 const CROSSHAIR_SCRIPT = preload("res://scripts/crosshair.gd")
 const HP_INDICATOR = preload("res://scripts/hp_indicator.gd")
 const DEBUFF_CHIP = preload("res://scripts/debuff_chip.gd")
+const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
 
 @export var player_path: NodePath = ^"../Player"
 
@@ -27,8 +28,7 @@ var _hp_widget: Control
 var _debuff_box: VBoxContainer
 var _debuff_chips: Dictionary = {}
 var _money_label: Label
-var _weapon_label: Label
-var _ammo_label: Label
+var _ammo_counter: Control
 var _hint_label: Label
 var _respawn_label: Label
 
@@ -183,19 +183,17 @@ func _build_hud() -> void:
 	_money_label.position = Vector2(28, 92)
 	add_child(_money_label)
 
-	_weapon_label = _make_label("", 18, UIStyle.COLOR_TEXT, 6)
-	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_weapon_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_weapon_label.position = Vector2(-420, -118)
-	_weapon_label.size = Vector2(392, 26)
-	add_child(_weapon_label)
-
-	_ammo_label = _make_label("", 34, Color(0.9, 0.88, 0.8), 8)
-	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_ammo_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_ammo_label.position = Vector2(-420, -92)
-	_ammo_label.size = Vector2(392, 40)
-	add_child(_ammo_label)
+	_ammo_counter = AMMO_COUNTER.new()
+	_ammo_counter.name = "AmmoCounter"
+	add_child(_ammo_counter)
+	_ammo_counter.anchor_left = 1.0
+	_ammo_counter.anchor_top = 1.0
+	_ammo_counter.anchor_right = 1.0
+	_ammo_counter.anchor_bottom = 1.0
+	_ammo_counter.offset_left = -24.0 - AMMO_COUNTER.PANEL_SIZE.x
+	_ammo_counter.offset_right = -24.0
+	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
+	_ammo_counter.offset_bottom = -60.0
 
 	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — магазин   1/2/3 — оружие   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
 	_hint_label.position = Vector2(28, 690)
@@ -461,14 +459,13 @@ func set_scene_state(state: Dictionary) -> void:
 
 	# Деньги, оружие, патроны.
 	_money_label.text = "$%d" % int(state.get("money", 0))
-	_weapon_label.text = str(state.get("weapon_name", ""))
-	var reserve_text := str(state.get("reserve_text", "0"))
-	if bool(state.get("reloading", false)):
-		_ammo_label.text = "ПЕРЕЗАРЯДКА  %d / %s" % [int(state.get("ammo", 0)), reserve_text]
-		_ammo_label.modulate = Color(0.86, 0.68, 0.4)
-	else:
-		_ammo_label.text = "%d / %s" % [int(state.get("ammo", 0)), reserve_text]
-		_ammo_label.modulate = Color(1.0, 0.34, 0.24) if int(state.get("ammo", 0)) <= 0 else Color(0.9, 0.88, 0.8)
+	if _ammo_counter != null:
+		_ammo_counter.set_state(
+			str(state.get("weapon_name", "")),
+			int(state.get("ammo", 0)),
+			str(state.get("reserve_text", "0")),
+			bool(state.get("reloading", false))
+		)
 
 	# Таблица счёта.
 	_scoreboard_label.text = _format_scoreboard(state)
