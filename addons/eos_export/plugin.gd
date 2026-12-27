@@ -64,7 +64,11 @@ class EosExportPlugin extends EditorExportPlugin:
 		if guard == null:
 			push_warning("SVO2 BuildGuard: не найден " + BUILD_GUARD_SCRIPT)
 			return
-		var channel := "dev" if (is_debug or features.has("dev")) else "release"
+		# Канал определяется только пресетом: dev — если включена фича "dev",
+		# иначе всегда release. Флаг is_debug (какой шаблон выбрал редактор)
+		# на канал не влияет, чтобы основной релиз-пресет нельзя было случайно
+		# выпустить как dev-сборку.
+		var channel := "dev" if features.has("dev") else "release"
 		var version := str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
 		var source_hash: String = guard.compute_source_hash()
 		var build_id: String = guard.make_build_id(source_hash, channel)

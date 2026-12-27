@@ -1,15 +1,15 @@
 {
   "payload": {
     "allowed": [
-      "rel-491ee146b5f3372ea0d87abd9c744193"
+      "rel-7430577be0266f4c080ace89fd9aff3e"
     ],
-    "expires_at": 1829945387,
-    "generated_at": 1798409387,
-    "latest_build_id": "rel-491ee146b5f3372ea0d87abd9c744193",
+    "expires_at": 1829946520,
+    "generated_at": 1798410520,
+    "latest_build_id": "rel-7430577be0266f4c080ace89fd9aff3e",
     "latest_version": "0.8.0",
     "protocol": 2,
     "schema": 1
   },
   "schema": 1,
-  "signature": "ax6EvxSJ/H4kSSGAp2LZzutkW9GTEZCXRN1vZfC2JlwD/624ygq16omSmveiVregVBRqPXw/lHfWWiXKshXd2mteNQaaxRzUnZ/hTNtThZevkZ1M1C0Lv4BJcWk8DsAVLOFJ1dj8t+10IzOOuGbVlGQJg7v0x0Bi3wIQi5SvYqSzgnn977jv6vZNgUYwTiNHeuWXjCkWFGlhimFYe6wgnfJT6LbWcLBX+sUVnw1BVbV9s8F+1L95vOEPN97M4ALcAK0Dq95lN+yDZ9fShQQ+MoFCU/TO+m6nl4BhEdS0MoiXQVPNakvxDtJ6lUnq6qeyDkcdIvhYlyxImZOY1nukr40R9ujQu5bbrftFiTvIjDsh08brN1xmFwio20lvvm+cQFplOBDGrp1Jl3MCVt0RbI6dGMH2q6m7CFboUtSzOojyTVXhl3JsUbUFCJqBAE82S4krcXYcJGyQCS9BG6VLX7t6l7meJM/npWyViMhewJMIrSMjIdoaCL+DS+bPvf03"
+  "signature": "ZSc6tvN9azKg9AA6Uo0Vc0xEkSuJygOUo+NU7DlToz9juQ0TwyTYJk01eontHO7nEjzAzZRkcW1iucMrSJRIWNBdOXhfMjhKLWO+I6f8vub64PTVV7cfFinwzIDS8UxYKkkSnsG71hgExU+VukxoyWpieCRcZDRvCegygsyPMjMN5w11Cb/rzqcBjavSSvse1DCaBrIYNbtAsFGsJlSEx+vE6IN+fqQ2ckK03UCLtRtpjZfyXFCKhb9+031CGKytc2iarkZkyiv1s7/PG9aE1ZasrzdmrtiVL9BxcWYTyw9mqHythIAJKnOsLKkQ+aKfxOvVn8oAAR+BTGZa4S7ApjAEVcHkrGoJhScNb18Mhe88NFXQ+L5GyMyxLFlrcn1wJHEu1SmM8+ijxiwKDZzbj9ic8+ULTKKYDPCrVgkwhzXirNw3hQTG5MufUKySW0hiC9YMC+Wj3bLjbCKqint1BXG89CmRrsl6PC8HO+XY4axTXQd0WtyQh4UI8z0AGp2r"
 }
