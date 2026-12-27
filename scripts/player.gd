@@ -60,6 +60,9 @@ signal aim_mode_changed(mode: int)
 @export_group("Камера / Free-Aim")
 @export_range(-89.0, 0.0) var min_pitch_degrees: float = -85.0
 @export_range(0.0, 89.0) var max_pitch_degrees: float = 85.0
+## Очень медленное центрирование камеры к направлению прицела внутри мёртвой
+## зоны, 1/с (0 — выключено). 0.08 ≈ 8% смещения за секунду.
+@export var camera_recenter_speed: float = 0.08
 
 @onready var camera: BodycamCamera = $Bodycam
 @onready var weapon: WeaponController = $Bodycam/WeaponRig
@@ -172,12 +175,13 @@ func _apply_look_input(relative: Vector2) -> void:
 	aim_pitch = clampf(aim_pitch - relative.y * sensitivity, deg_to_rad(min_pitch_degrees), deg_to_rad(max_pitch_degrees))
 
 
-## Free-Aim / Deadzone с резкой наводкой (без плавного догона камеры).
-## Пока разница между aim и cam внутри мёртвой зоны — камера неподвижна.
-## Как только оружие выходит за границу, камера мгновенно встаёт на границу
-## (aim - deadzone), без экспоненциального сглаживания.
-func _update_free_aim_camera(_delta: float) -> void:
+## Free-Aim / Deadzone.
+## Внутри мёртвой зоны оружие свободно двигается, а камера очень медленно
+## подтягивается к его направлению (camera_recenter_speed). Как только оружие
+## выходит за границу зоны, камера мгновенно встаёт на границу (резкая наводка).
+func _update_free_aim_camera(delta: float) -> void:
 	var dz: Vector2 = weapon.get_deadzone_radians()
+	var recenter := 1.0 - exp(-maxf(camera_recenter_speed, 0.0) * delta)
 
 	# --- Yaw ---
 	var target_cam_yaw := cam_yaw
@@ -186,6 +190,8 @@ func _update_free_aim_camera(_delta: float) -> void:
 		target_cam_yaw = aim_yaw - dz.x
 	elif yaw_offset < -dz.x:
 		target_cam_yaw = aim_yaw + dz.x
+	else:
+		target_cam_yaw = cam_yaw + yaw_offset * recenter
 	cam_yaw = wrapf(target_cam_yaw, -PI, PI)
 
 	# --- Pitch ---
@@ -197,6 +203,8 @@ func _update_free_aim_camera(_delta: float) -> void:
 		target_cam_pitch = aim_pitch - dz.y
 	elif pitch_offset < -dz.y:
 		target_cam_pitch = aim_pitch + dz.y
+	else:
+		target_cam_pitch = cam_pitch + pitch_offset * recenter
 	cam_pitch = clampf(target_cam_pitch, min_pitch, max_pitch)
 
 
