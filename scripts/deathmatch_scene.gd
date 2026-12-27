@@ -37,6 +37,7 @@ var _roster: Array = []
 
 
 func _ready() -> void:
+	preload("res://scripts/facility.gd").setup(self, false)
 	var sfx := get_node_or_null("/root/SoundFX")
 	if sfx != null and sfx.has_method("set_environment"):
 		sfx.set_environment("deathmatch")
@@ -123,6 +124,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var sound := get_node_or_null("/root/SoundFX")
+	if sound:
+		sound.set_environment("menu")
 	if _online != null:
 		if _online.has_method("set_local_dm_score"):
 			_online.set_local_dm_score(0, 0)
@@ -522,7 +526,7 @@ func _on_setting_changed(_key: String, _value) -> void:
 func _apply_settings() -> void:
 	var sensitivity := 0.0022
 	var fov := 105.0
-	var ps1_filter := true
+	var ps1_filter := false
 	var distortion := 0.28
 	var chromatic := 0.0015
 	var vignette := 0.7

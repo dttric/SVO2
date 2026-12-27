@@ -219,6 +219,8 @@ func _update_crouch(delta: float) -> void:
 		target = crouch_blend
 
 	if not is_equal_approx(crouch_blend, target):
+		if crouch_blend == 0.0 or crouch_blend == 1.0:
+			SoundFX.play_2d_named("gear", -14.0, randf_range(0.82, 1.04))
 		crouch_blend = move_toward(crouch_blend, target, delta / maxf(crouch_transition_time, 0.01))
 		_apply_crouch_geometry(crouch_blend)
 
@@ -337,6 +339,7 @@ func _handle_jump() -> void:
 		return
 	if Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = jump_velocity
+		SoundFX.play_2d_named("gear", -12.0, 1.12)
 
 
 func _apply_gravity(delta: float) -> void:
@@ -362,7 +365,7 @@ func _on_landed() -> void:
 		camera.on_land(_fall_speed)
 		var sfx := get_node_or_null("/root/SoundFX")
 		if sfx != null and sfx.has_method("play_landing"):
-			sfx.play_landing(_fall_speed)
+			sfx.play_landing(_fall_speed, _ground_body())
 
 
 # ---------------------------------------------------------------------------
@@ -401,19 +404,20 @@ func _handle_movement(delta: float) -> void:
 	var speed_limit := sprint_speed if is_sprinting else walk_speed
 	speed_limit *= lerpf(1.0, crouch_speed_multiplier, crouch_blend)
 	speed_limit *= slow_mult
+	speed_limit *= lerpf(1.0, 0.70, weapon.ads_blend)
+	speed_limit *= lerpf(0.76, 1.0, clampf(forward_dot + 0.6, 0.0, 1.0)) if input_direction != Vector2.ZERO else 1.0
 	_current_max_speed = speed_limit
 
 	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)
 	if is_on_floor():
 		if direction != Vector3.ZERO:
 			# Плавный разгон через move_toward (инерция старта).
-			horizontal_velocity = horizontal_velocity.move_toward(direction * speed_limit, ground_acceleration * delta)
+			horizontal_velocity = horizontal_velocity.move_toward(direction * speed_limit * input_direction.length(), ground_acceleration * delta)
 		else:
 			# Плавное торможение (инерция остановки).
 			horizontal_velocity = horizontal_velocity.move_toward(Vector3.ZERO, ground_friction * delta)
-		# Не превышаем допустимую скорость (после приземления, приседа, ADS и т.п.).
-		if horizontal_velocity.length() > speed_limit:
-			horizontal_velocity = horizontal_velocity.normalized() * speed_limit
+		# Existing momentum bleeds off through acceleration instead of snapping at ADS.
+		horizontal_velocity = horizontal_velocity.limit_length(sprint_speed * slow_mult)
 	else:
 		# Воздух: слабый контроль, без разгона выше лимита бега, с учётом замедления.
 		var air_cap := sprint_speed * lerpf(1.0, crouch_speed_multiplier, crouch_blend) * slow_mult
@@ -429,8 +433,18 @@ func _handle_movement(delta: float) -> void:
 
 
 ## Фаза шагов (одна ступня = PI радиан) и события шага для камеры.
+func _ground_body() -> Object:
+	for i in get_slide_collision_count():
+		var contact := get_slide_collision(i)
+		if contact.get_normal().dot(Vector3.UP) > 0.65:
+			return contact.get_collider()
+	var query := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP*0.18, global_position + Vector3.DOWN*0.3, 1, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(query).get("collider")
+
+
 func _update_footsteps(delta: float) -> void:
-	var speed := Vector2(velocity.x, velocity.z).length()
+	var actual := get_real_velocity()
+	var speed := Vector2(actual.x, actual.z).length()
 	if is_on_floor() and speed > 0.5:
 		var step_length := lerpf(1.5, 2.4, clampf(speed / maxf(sprint_speed, 0.01), 0.0, 1.0))
 		var phase_before := step_phase
@@ -442,7 +456,7 @@ func _update_footsteps(delta: float) -> void:
 			# Звук шага по бетону: громкость/тон зависят от бега и приседа.
 			var sfx := get_node_or_null("/root/SoundFX")
 			if sfx != null and sfx.has_method("play_footstep"):
-				sfx.play_footstep(fast_step, crouch_blend)
+				sfx.play_footstep(fast_step, crouch_blend, _ground_body())
 
 
 # --- Интерфейс для оружия, HUD и прицела ---

@@ -475,12 +475,17 @@ func _physics_process(delta: float) -> void:
 		_player_send_timer = 0.0
 		var flags := 0
 		if player.weapon != null:
+			flags |= player.weapon.presentation_flags()
 			if player.weapon.ads_blend > 0.5:
 				flags |= 1
 			if player.weapon.aim_mode == 1:
 				flags |= 2
 		if player.is_sprinting:
 			flags |= 4
+		if player.crouch_blend > 0.5:
+			flags |= 8
+		if not player.is_on_floor():
+			flags |= 16
 		if is_hosting:
 			_rpc_player_down.rpc(local_peer_id, player.global_position, player.cam_yaw, player.aim_yaw, player.aim_pitch, player.cam_pitch, flags)
 		else:

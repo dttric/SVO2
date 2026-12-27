@@ -22,6 +22,7 @@ var _wheel_auto_close_left: float = 0.0
 
 
 func _ready() -> void:
+	preload("res://scripts/facility.gd").setup(self, true)
 	# Звуковое окружение тира: гулкое помещение, эхо выстрелов.
 	var sfx := get_node_or_null("/root/SoundFX")
 	if sfx != null and sfx.has_method("set_environment"):
@@ -68,6 +69,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var sound := get_node_or_null("/root/SoundFX")
+	if sound:
+		sound.set_environment("menu")
 	if _online != null:
 		if _online.has_method("set_range_score"):
 			_online.set_range_score(0)
@@ -228,7 +232,7 @@ func _apply_settings() -> void:
 	# Значения по умолчанию совпадают с настройками шейдера и оружия.
 	var sensitivity := 0.0022
 	var fov := 105.0
-	var ps1_filter := true
+	var ps1_filter := false
 	var distortion := 0.28
 	var chromatic := 0.0015
 	var vignette := 0.7

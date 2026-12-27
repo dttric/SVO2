@@ -138,12 +138,6 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 ## Бесконечный запас патронов (режим тира): reserve_ammo = -1, HUD показывает «∞».
 @export var infinite_reserve_ammo: bool = false
 
-@export_group("Трассеры")
-## Время плавного затухания трассера, сек (0.1–0.25).
-@export var tracer_fade_duration: float = 0.16
-@export var tracer_thickness: float = 0.018
-@export_range(0.0, 1.0) var tracer_start_alpha: float = 0.85
-
 @export_group("ЛЦУ и фонарик")
 @export var laser_enabled_in_canted_ads: bool = true
 @export var laser_max_range: float = 60.0
@@ -176,7 +170,8 @@ var current_aim_recoil_yaw_deg: float = 0.0
 var _weapon_models: Dictionary = {}
 var _model_root: Node3D
 
-const MUZZLE_FLASH_DURATION: float = 0.05
+const MUZZLE_FLASH_DURATION: float = 0.025
+const SURFACE_FX := preload("res://scripts/surface_fx.gd")
 
 @onready var muzzle: Marker3D = $Muzzle
 @onready var muzzle_flash: Node3D = $Muzzle/MuzzleFlash
@@ -216,6 +211,15 @@ var _fire_cooldown: float = 0.0
 var _muzzle_flash_time_left: float = 0.0
 
 var _chambered: bool = false
+var _shot_age := 10.0
+var _ejection_delay := -1.0
+var _carry := 0.0
+var _previous_velocity := Vector3.ZERO
+var _lag := Vector3.ZERO
+var _lag_speed := Vector3.ZERO
+var _draw_time := 0.0
+var _stride_gain := 0.0
+var _air_pose := 0.0
 var _reload_time_left: float = 0.0
 var _reload_total_time: float = 1.0
 var _reload_needed: int = 0
@@ -273,11 +277,14 @@ func _init_weapon_models() -> void:
 		var original := get_node_or_null(NodePath(node_name)) as Node3D
 		if original != null:
 			original.visible = false
+	$RedDotMesh.hide()
+	var online := get_node_or_null("/root/Online")
+	var local_id := int(online.get_local_peer_id()) if online else 1
 	_model_root = Node3D.new()
 	_model_root.name = "WeaponModels"
 	add_child(_model_root)
 	for weapon_id in WEAPON_DATA.get_order():
-		var model: Node3D = WEAPON_MODELS.build(weapon_id)
+		var model: Node3D = WEAPON_MODELS.build(weapon_id, true, local_id)
 		_model_root.add_child(model)
 		_weapon_models[weapon_id] = model
 	_apply_weapon_visuals()
@@ -457,6 +464,9 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 		_shot_sound = _sound.get_profile(current_weapon_id)
 		_sound.prepare_weapon(current_weapon_id)
 	ammo_changed.emit(current_ammo, reserve_ammo)
+	_ejection_delay = -1.0
+	_shot_age = 10.0
+	_draw_time = 0.0
 	weapon_changed.emit(current_weapon_id)
 
 
@@ -520,6 +530,16 @@ func _finish_reload() -> void:
 	reload_finished.emit()
 
 
+func reload_progress() -> float:
+	return clampf(1.0 - _reload_time_left / _reload_total_time, 0.0, 1.0) if is_reloading else 0.0
+
+
+func presentation_flags() -> int:
+	# Bits 5–7 weapon, 8–15 reload fraction, 16–19 shells, 20 empty.
+	var slot := WEAPON_DATA.DEFAULT_ORDER.find(current_weapon_id) + 1
+	return (slot << 5) | (roundi(reload_progress() * 255.0) << 8) | (clampi(_reload_needed, 0, 8) << 16) | (int(current_ammo == 0) << 20)
+
+
 func _update_reload(delta: float) -> void:
 	if Input.is_action_just_pressed("reload") and _player != null and _player.input_enabled:
 		start_reload()
@@ -578,6 +598,8 @@ func _update_sound_queue(delta: float) -> void:
 ## События привязаны к прогрессу перезарядки (с учётом замедления от дебаффов).
 func _queue_reload_sequence(tactical: bool, needed: int, total: float) -> void:
 	_clear_sound_queue()
+	_queue_sound("gear", 0.01, -15.0, 1.05)
+	_queue_sound("gear", total * 0.84, -18.0, 0.96)
 	var mp := _mech_pitch()
 	var duration := maxf(total, 0.05)
 	match current_weapon_id:
@@ -649,20 +671,12 @@ func _eject_casing() -> void:
 	if scene == null:
 		return
 	var shell_type := str(_shot_sound.get("shell", current_weapon_id))
-	var cam_xf := _camera.global_transform
-	var right := cam_xf.basis.x
-	var up := cam_xf.basis.y
-	var forward := -cam_xf.basis.z
-	# Точка выброса в пространстве камеры: справа от оружия, чуть ниже и впереди.
-	var side := lerpf(0.17, 0.06, ads_blend)
-	var lift := lerpf(-0.13, -0.065, ads_blend)
-	var ahead := lerpf(0.33, 0.27, ads_blend)
-	var pos := cam_xf.origin + right * side + up * lift + forward * ahead
+	var pos := to_global(Vector3(0.044, 0.014, -0.034))
 	# Скорость: вправо, вверх и немного назад (к стрелку), плюс инерция игрока.
 	var local_velocity := Vector3(randf_range(1.5, 2.3), randf_range(0.9, 1.5), randf_range(0.05, 0.45))
-	var velocity := cam_xf.basis * local_velocity + Vector3(0.0, 0.35, 0.0)
+	var velocity := global_basis * local_velocity + Vector3(0.0, 0.35, 0.0)
 	if _player is CharacterBody3D:
-		velocity += (_player as CharacterBody3D).velocity * 0.55
+		velocity += (_player as CharacterBody3D).velocity * 0.9
 	var spin := Vector3(randf_range(-14.0, 14.0), randf_range(-10.0, 10.0), randf_range(-14.0, 14.0))
 	var casing: RigidBody3D = SHELL_CASING.new()
 	var exclude_body: PhysicsBody3D = _player as PhysicsBody3D if _player is PhysicsBody3D else null
@@ -713,9 +727,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_ads(delta: float) -> void:
-	var want_ads: bool = _player.input_enabled and Input.is_action_pressed("aim")
+	var want_ads: bool = _player.input_enabled and not is_reloading and Input.is_action_pressed("aim")
 	var target := 1.0 if want_ads else 0.0
 	var speed := ads_in_speed if target > ads_blend else ads_out_speed
+	if current_weapon_id in ["shotgun", "sniper"]:
+		speed *= 0.79
+	elif current_weapon_id == "pistol":
+		speed *= 1.13
 	ads_blend += (target - ads_blend) * (1.0 - exp(-speed * delta))
 	if absf(target - ads_blend) < 0.001:
 		ads_blend = target
@@ -828,7 +846,8 @@ func _update_pose_and_transform(delta: float) -> void:
 	var grounded: bool = _player.is_on_floor()
 	var gain := clampf(speed / maxf(_player.walk_speed, 0.01), 0.0, 1.7) if grounded else 0.0
 	gain *= 1.45 if _player.is_sprinting else 1.0
-	gain *= lerpf(1.0, ads_bob_multiplier, ads_blend)
+	_stride_gain = lerpf(_stride_gain, gain, 1.0 - exp(-13.0 * delta))
+	gain = _stride_gain * lerpf(1.0, ads_bob_multiplier, ads_blend)
 	var phase: float = _player.step_phase + PI * 0.5
 	var bob_pos := Vector3(sin(phase) * bob_pos_x, -absf(sin(phase)) * bob_pos_y, 0.0) * gain
 	var bob_rot := Vector3(
@@ -837,14 +856,40 @@ func _update_pose_and_transform(delta: float) -> void:
 		deg_to_rad(bob_roll_deg) * sin(phase)
 	) * gain
 
-	# Анимация перезарядки: оружие плавно опускается и заваливается набок.
-	var reload_anim := 0.0
-	if is_reloading:
-		var total := maxf(_reload_total_time, 0.01)
-		var progress := clampf(1.0 - _reload_time_left / total, 0.0, 1.0)
-		reload_anim = sin(progress * PI)
-	var reload_pos := Vector3(0.02, -0.16, 0.04) * reload_anim
-	var reload_rot := Vector3(deg_to_rad(-18.0), deg_to_rad(10.0), deg_to_rad(28.0)) * reload_anim
+	# A damped spring reacts to braking, strafing and landing impulses.
+	var velocity: Vector3 = _player.get_real_velocity()
+	var impulse := _camera.global_basis.inverse() * (velocity - _previous_velocity)
+	_previous_velocity = velocity
+	var weight := 0.76 if current_weapon_id in ["pistol", "smg"] else 1.0
+	_lag_speed -= impulse.limit_length(9.0) * 0.075 * weight
+	_lag_speed = (_lag_speed - _lag * 170.0 * delta) * exp(-16.0 * delta)
+	_lag = (_lag + _lag_speed * delta).limit_length(0.054)
+	var sprinting: bool = _player.is_sprinting and not is_reloading and not Input.is_action_pressed("shoot")
+	_carry = lerpf(_carry, minf(speed / 6.0, 1.0) if sprinting else 0.0, 1.0 - exp(-10.0 * delta))
+	var motion := 1.0 - ads_blend
+	bob_pos += (_lag + Vector3(-0.049, -0.035, 0.022) * _carry) * motion
+	bob_rot += Vector3(_lag.y, _lag.x, -_lag.x) * motion
+	bob_rot.z -= 0.35 * _carry * motion
+	_shot_age += delta
+	if _ejection_delay >= 0.0:
+		_ejection_delay -= delta
+		if _ejection_delay <= 0.0:
+			_ejection_delay = -1.0
+			_eject_casing()
+	_draw_time += delta
+	var t := reload_progress()
+	var model := _weapon_models.get(current_weapon_id) as Node3D
+	if model:
+		WEAPON_MODELS.pose(model, t, _reload_needed, _shot_age, current_ammo == 0)
+		# Draw and airborne offsets only move the mesh, never the firing ray.
+		var draw := 1.0 - smoothstep(0.0, 0.26, _draw_time)
+		_air_pose = lerpf(_air_pose, 0.0 if grounded else clampf(_player.velocity.y / 6.0, -1.0, 1.0), 1.0 - exp(-10.0 * delta))
+		var air_offset := _air_pose * (1.0 - ads_blend)
+		model.position = Vector3(0, -0.18 * draw - 0.021 * air_offset, 0.055 * draw)
+		model.rotation = Vector3(-0.49 * draw, 0.0, -0.21 * draw + 0.046 * air_offset)
+	var reload_anim := smoothstep(0.0, 0.17, t) * (1.0 - smoothstep(0.78, 1.0, t))
+	var reload_pos := Vector3(-0.09, 0.093, -0.115) * reload_anim
+	var reload_rot := Vector3(0.22, 0.33, -0.74 if current_weapon_id == "shotgun" else 0.62) * reload_anim
 
 	# Итоговая поза в пространстве камеры (порядок Эйлера YXZ: ry * rx * rz).
 	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
@@ -926,6 +971,7 @@ func fire() -> bool:
 	if current_ammo <= 0:
 		_play_dry_fire()
 		return false
+	_shot_age = 0.0
 	current_ammo -= 1
 	if current_ammo <= 0:
 		_chambered = false
@@ -933,7 +979,10 @@ func fire() -> bool:
 
 	_show_muzzle_flash()
 	_play_gunshot_sound()
-	_eject_casing()
+	if current_weapon_id in ["shotgun", "sniper"]:
+		_ejection_delay = 0.32 if current_weapon_id == "shotgun" else 0.28
+	else:
+		_eject_casing()
 	_queue_shot_mechanics()
 
 	# Импульс отдаче оружию и камере.
@@ -989,7 +1038,8 @@ func fire() -> bool:
 				if damaged and collider.has_method("get_score_value"):
 					_player.report_target_hit(int(collider.call("get_score_value")))
 
-		_spawn_tracer(origin, tracer_end)
+		if not hit.is_empty():
+			SURFACE_FX.strike(hit, _sound, i == 0)
 
 	if networked:
 		online.submit_shot(origin, direction, first_tracer_end, current_weapon_id, shot_seed, spread_bonus)
@@ -1027,45 +1077,11 @@ func _get_current_spread_bonus() -> float:
 func _show_muzzle_flash() -> void:
 	muzzle_flash.visible = true
 	muzzle_flash.rotation.z = randf() * TAU
-	muzzle_flash.scale = Vector3.ONE * randf_range(0.8, 1.2)
+	var flash_size := 0.18 if current_weapon_id == "smg" else randf_range(0.54, 0.89)
+	muzzle_flash.scale = Vector3(0.60, 0.60, 1.48) * flash_size
+	muzzle_flash.get_node("FlashLight").light_energy = flash_size * 3.2
 	_muzzle_flash_time_left = MUZZLE_FLASH_DURATION
-
-
-func _spawn_tracer(from: Vector3, to: Vector3) -> void:
-	var distance := from.distance_to(to)
-	if distance < 0.1:
-		return
-
-	var tracer_mesh := BoxMesh.new()
-	tracer_mesh.size = Vector3(tracer_thickness, tracer_thickness, distance)
-	var tracer_material := StandardMaterial3D.new()
-	tracer_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tracer_material.albedo_color = Color(1.0, 0.8, 0.36, tracer_start_alpha)
-	tracer_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tracer_mesh.material = tracer_material
-
-	var tracer := MeshInstance3D.new()
-	tracer.mesh = tracer_mesh
-	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	var tree := get_tree()
-	var parent: Node = tree.current_scene
-	if parent == null:
-		parent = _player.get_parent()
-	parent.add_child(tracer)
-
-	var direction := (to - from).normalized()
-	var up := Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT
-	tracer.global_transform = Transform3D(Basis.looking_at(direction, up), (from + to) * 0.5)
-
-	# Плавное затухание: альфа → 0 и сужение трассера, затем удаление узла.
-	var fade_time := maxf(tracer_fade_duration, 0.05)
-	var tween := tracer.create_tween()
-	tween.set_parallel(true)
-	tween.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	tween.tween_property(tracer_material, "albedo_color:a", 0.0, fade_time)
-	tween.tween_property(tracer, "scale", Vector3(0.12, 0.12, 1.0), fade_time)
-	tween.chain().tween_callback(tracer.queue_free)
+	SURFACE_FX.puff(get_tree().current_scene, muzzle.global_position, -muzzle.global_basis.z, "gas")
 
 
 ## ЛЦУ и фонарик включаются только в тактическом наклонном прицеливании.

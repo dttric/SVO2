@@ -73,22 +73,9 @@ func _draw() -> void:
 	# В ADS обычный прицел полностью уступает место коллиматору или ЛЦУ.
 	var reticle_alpha := color.a * (1.0 - clampf(_ads_blend * 1.25, 0.0, 1.0))
 
-	# Основной прицел: четыре луча и точка в точке попадания ствола.
 	if reticle_alpha > 0.02:
-		var c := Color(color.r, color.g, color.b, reticle_alpha)
-		var outline := Color(0.0, 0.0, 0.0, 0.45 * reticle_alpha)
-		var width := thickness + 2.0
-
-		draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm_length, 0.0), outline, width)
-		draw_line(center - Vector2(gap, 0.0), center - Vector2(gap + arm_length, 0.0), outline, width)
-		draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm_length), outline, width)
-		draw_line(center - Vector2(0.0, gap), center - Vector2(0.0, gap + arm_length), outline, width)
-
-		draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm_length, 0.0), c, thickness)
-		draw_line(center - Vector2(gap, 0.0), center - Vector2(gap + arm_length, 0.0), c, thickness)
-		draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm_length), c, thickness)
-		draw_line(center - Vector2(0.0, gap), center - Vector2(0.0, gap + arm_length), c, thickness)
-		draw_circle(center, thickness * 0.8, c)
+		draw_circle(center, 3.2, Color(0, 0, 0, 0.52 * reticle_alpha), true, -1, true)
+		draw_circle(center, 1.8, Color(color, reticle_alpha), true, -1, true)
 
 	# Хит-маркер: четыре диагональные засечки, гаснущие за hit_duration.
 	if _hit_time_left > 0.0:
