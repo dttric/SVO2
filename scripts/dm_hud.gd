@@ -29,7 +29,6 @@ var _debuff_chips: Dictionary = {}
 var _head_overlay: ColorRect
 var _money_label: Label
 var _ammo_counter: Control
-var _hint_label: Label
 var _respawn_label: Label
 
 var _weapon_wheel: Control
@@ -77,20 +76,22 @@ func _build_crosshair() -> void:
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-## Здоровье в стиле референса: карточка с полосой HP и чистым силуэтом тела,
-## пришвартованная к левому нижнему углу. Дебаффы-пилюли — на якоре слева снизу
-## от карточки здоровья (дочерний контейнер карточки, растёт вниз от её низа).
+## Здоровье в стиле референса: полоса HP и блочный силуэт тела, закреплённые
+## справа снизу над панелью патронов. Дебафф-плашки остаются на прежнем месте —
+## слева снизу (якорь bottom-left).
 func _build_health_widget() -> void:
 	_hp_widget = HP_INDICATOR.new()
 	_hp_widget.name = "HealthWidget"
-	_hp_widget.anchor_left = 0.0
+	_hp_widget.anchor_left = 1.0
 	_hp_widget.anchor_top = 1.0
-	_hp_widget.anchor_right = 0.0
+	_hp_widget.anchor_right = 1.0
 	_hp_widget.anchor_bottom = 1.0
-	_hp_widget.offset_left = 24.0
-	_hp_widget.offset_top = -300.0
-	_hp_widget.offset_right = 24.0 + HP_INDICATOR.CARD_SIZE.x
-	_hp_widget.offset_bottom = -152.0
+	var ammo_top := -60.0 - AMMO_COUNTER.PANEL_SIZE.y
+	var widget_bottom := ammo_top - 12.0
+	_hp_widget.offset_left = -24.0 - HP_INDICATOR.CARD_SIZE.x
+	_hp_widget.offset_right = -24.0
+	_hp_widget.offset_top = widget_bottom - HP_INDICATOR.CARD_SIZE.y
+	_hp_widget.offset_bottom = widget_bottom
 	_hp_widget.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hp_widget)
 
@@ -102,11 +103,11 @@ func _build_health_widget() -> void:
 	_debuff_box.anchor_top = 1.0
 	_debuff_box.anchor_right = 0.0
 	_debuff_box.anchor_bottom = 1.0
-	_debuff_box.offset_left = 0.0
-	_debuff_box.offset_top = 6.0
-	_debuff_box.offset_right = 260.0
-	_debuff_box.offset_bottom = 6.0 + 86.0
-	_hp_widget.add_child(_debuff_box)
+	_debuff_box.offset_left = 24.0
+	_debuff_box.offset_top = -146.0
+	_debuff_box.offset_right = 284.0
+	_debuff_box.offset_bottom = -46.0
+	add_child(_debuff_box)
 
 	for kind in [DEBUFF_CHIP.Kind.HIT, DEBUFF_CHIP.Kind.RELOAD, DEBUFF_CHIP.Kind.SPEED, DEBUFF_CHIP.Kind.HEAD]:
 		var chip = DEBUFF_CHIP.new()
@@ -114,7 +115,6 @@ func _build_health_widget() -> void:
 		chip.visible = false
 		_debuff_box.add_child(chip)
 		_debuff_chips[_chip_key(kind)] = chip
-
 
 func _chip_key(kind: int) -> String:
 	match kind:
@@ -228,11 +228,6 @@ func _build_hud() -> void:
 	_ammo_counter.offset_top = -60.0 - AMMO_COUNTER.PANEL_SIZE.y
 	_ammo_counter.offset_bottom = -60.0
 
-	_hint_label = _make_label("WASD — движение   Space — прыжок   Ctrl — присед   B — панель оружия (1–5 / клик / колесо мыши)   R — перезарядка   Esc — пауза", 14, UIStyle.COLOR_TEXT_DIM, 5)
-	_hint_label.position = Vector2(28, 690)
-	_hint_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_hint_label.position = Vector2(24, -30)
-	add_child(_hint_label)
 
 	_respawn_label = _make_label("", 18, Color(0.95, 0.6, 0.4), 6)
 	_respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -378,9 +373,8 @@ func set_scene_state(state: Dictionary) -> void:
 	var match_ended := bool(state.get("match_ended", false))
 	var shop_open := bool(state.get("shop_open", false))
 
-	# Прицел и подсказка.
+	# Прицел.
 	_crosshair.visible = alive and not match_ended
-	_hint_label.visible = alive and not match_ended
 
 	# Матч.
 	var mode_name := "СЕТЕВОЙ ДЕЗМАТЧ" if bool(state.get("online", false)) else "ЛОКАЛЬНЫЙ ДЕЗМАТЧ"

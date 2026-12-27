@@ -5,6 +5,7 @@ extends CharacterBody3D
 ##
 ##  - движение WASD с плавным разгоном/торможением, спринт только вперёд;
 ##  - приседание на Ctrl (удержание или переключатель) с проверкой потолка;
+##  - наклоны корпуса/камеры на Q/E (с плавной анимацией);
 ##  - реалистичный прыжок с кулдауном после приземления и без бхопа;
 ##  - свободное прицеливание (Free-Aim / Deadzone): мышь двигает направление
 ##    оружия (aim_yaw/aim_pitch), а камера (cam_yaw/cam_pitch) стоит на месте,
@@ -94,6 +95,14 @@ var _stand_radius: float = 0.35
 var _stand_camera_offset: Vector3 = Vector3.ZERO
 var _crouch_requested: bool = false
 
+@export_group("Наклоны (Q/E)")
+## Скорость плавного перехода в наклон и обратно (1/с).
+@export var lean_speed: float = 9.0
+
+# --- Публичное состояние наклона (-1 влево .. +1 вправо) ---
+var lean_input: float = 0.0
+var lean_blend: float = 0.0
+
 var health: Node
 var _hitboxes_root: Node3D
 var _hitbox_areas: Array[Area3D] = []
@@ -145,8 +154,9 @@ func _physics_process(delta: float) -> void:
 		_mouse_motion = Vector2.ZERO
 	_update_free_aim_camera(delta)
 
-	# 2. Присед, прыжок, гравитация и движение тела.
+	# 2. Присед, наклоны, прыжок, гравитация и движение тела.
 	_update_crouch(delta)
+	_update_lean(delta)
 	_jump_cooldown_left = maxf(_jump_cooldown_left - delta, 0.0)
 	_handle_jump()
 	_apply_gravity(delta)
@@ -224,6 +234,16 @@ func _update_crouch(delta: float) -> void:
 
 	is_crouching = _crouch_requested or crouch_blend > 0.05
 
+
+## Наклоны влево/вправо (Q/E): плавный ввод, который читают камера и оружие.
+func _update_lean(delta: float) -> void:
+	var target := 0.0
+	if input_enabled:
+		target = Input.get_axis("lean_left", "lean_right")
+	lean_input = target
+	lean_blend = lerpf(lean_blend, target, 1.0 - exp(-maxf(lean_speed, 0.0) * delta))
+	if absf(lean_blend - target) < 0.001:
+		lean_blend = target
 
 func _apply_crouch_geometry(blend: float) -> void:
 	var height := lerpf(_stand_height, crouch_height, blend)

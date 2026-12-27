@@ -8,9 +8,9 @@ extends Node3D
 ##  1) Free-Aim / Deadzone: отдаёт контроллеру параметры мёртвой зоны,
 ##     чувствительности и скорости доворота камеры; выравнивает оружие по
 ##     линии взгляда в ADS;
-##  2) две позы прицеливания: CLASSIC (коллиматор) и CANTED (тактический
-##     наклон + ЛЦУ + фонарик), переключение — клавишей V;
-##  3) пружинная инерция: sway от мыши, покачивание, отдача с overshoot;
+##  2) одна поза прицеливания — коллиматор (ADS), наводка в ADS такая же,
+##     как от бедра (общий Free-Aim); плюс пружинные анимации наклонов Q/E;
+##  3) пружинная инерция: sway от мыши, покачивание, отдача и наклоны с overshoot;
 ##  4) увод от стен: sphere trace от плеча к дулу, оттягивание и подъём ствола;
 ##  5) выстрел строго по физическому вектору ствола (Muzzle Forward -Z),
 ##     а не из центра экрана.
@@ -40,40 +40,33 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 	"RightHand", "RightForearm", "LeftHand", "LeftForearm",
 ]
 
-enum AimMode { CLASSIC = 0, CANTED = 1 }
-
 @export_group("Позы (в пространстве камеры)")
 @export var hip_position: Vector3 = Vector3(0.20, -0.18, -0.30)
 @export var hip_rotation_degrees: Vector3 = Vector3(0.0, 0.0, -6.0)
-## Классический прицел: красная точка коллиматора выводится точно в центр кадра.
+## Прицел: коллиматор; поза та же, что и в hip, но ближе к центру кадра.
 @export var ads_classic_position: Vector3 = Vector3(0.0, -0.10, -0.235)
 @export var ads_classic_rotation_degrees: Vector3 = Vector3.ZERO
-## Тактический наклон: оружие заваливается набок, включаются ЛЦУ и фонарик.
-@export var ads_canted_position: Vector3 = Vector3(-0.03, -0.11, -0.25)
-@export var ads_canted_rotation_degrees: Vector3 = Vector3(0.0, 0.0, 32.0)
 
 @export_group("Free-Aim / Deadzone")
 ## Пределы мёртвой зоны в градусах: (yaw, pitch).
 ## Hip-зона (свободный ход оружия до поворота камеры) увеличена в 1.7 раза: 8°×5° → 13.6°×8.5°.
 @export var deadzone_hip_degrees: Vector2 = Vector2(13.6, 8.5)
-@export var deadzone_ads_classic_degrees: Vector2 = Vector2(0.8, 0.5)
-@export var deadzone_ads_canted_degrees: Vector2 = Vector2(2.6, 1.8)
 ## Базовая чувствительность мыши, рад/пиксель.
 @export var mouse_sensitivity: float = 0.0022
-@export var ads_sensitivity_multiplier_classic: float = 0.6
-@export var ads_sensitivity_multiplier_canted: float = 0.8
 ## Скорость, с которой камера догоняет оружие, 1/с.
 @export var camera_follow_speed_hip: float = 12.0
-@export var camera_follow_speed_ads: float = 24.0
 @export var ads_in_speed: float = 30.0
 @export var ads_out_speed: float = 24.0
-## Насколько в ADS оружие выравнивается по линии камеры (1 — полностью).
-@export var ads_classic_align: float = 1.0
-@export var ads_canted_align: float = 0.35
 ## Скорость слежения оружия (и прицела) за мышью внутри Free-Aim, 1/с.
 ## Меньше — оружие перемещается медленнее/плавнее; камера при этом не двигается.
 @export var weapon_aim_follow_speed: float = 16.0
 
+@export_group("Наклоны (анимация оружия Q/E)")
+## Смещение и доворот оружия в пространстве камеры при полном наклоне.
+@export var lean_weapon_shift: Vector3 = Vector3(-0.028, -0.018, 0.0)
+@export var lean_weapon_rot_degrees: Vector3 = Vector3(2.0, 2.5, -9.0)
+@export var lean_spring_stiffness: float = 140.0
+@export var lean_spring_damping: float = 15.0
 @export_group("Sway / инерция")
 ## Жёстче и быстрее: наводка должна быть резкой, без заметного отставания оружия.
 @export var sway_stiffness: float = 900.0
@@ -146,13 +139,14 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 @export_range(0.0, 1.0) var tracer_start_alpha: float = 0.85
 
 @export_group("ЛЦУ и фонарик")
-@export var laser_enabled_in_canted_ads: bool = true
+@export var laser_enabled_in_ads: bool = true
 @export var laser_max_range: float = 60.0
 @export var laser_beam_width: float = 0.012
 
 # --- Публичное состояние (читают камера, игрок, HUD, тесты) ---
 var ads_blend: float = 0.0
-var aim_mode: int = AimMode.CLASSIC
+## Оставлено для совместимости сетевых флагов; режим прицеливания теперь один.
+var aim_mode: int = 0
 ## Текущая интенсивность увода от стены (0..1) и фактическое оттягивание (м).
 var wall_block: float = 0.0
 var wall_retract: float = 0.0
@@ -190,7 +184,8 @@ var _camera: Camera3D
 var _player: Node
 var _hip_rot: Vector3
 var _ads_classic_rot: Vector3
-var _ads_canted_rot: Vector3
+var _lean_anim: float = 0.0
+var _lean_vel: float = 0.0
 var _smoothed_local_yaw: float = 0.0
 var _smoothed_local_pitch: float = 0.0
 var _aim_smoothing_ready: bool = false
@@ -235,7 +230,6 @@ func _ready() -> void:
 
 	_hip_rot = _to_radians(hip_rotation_degrees)
 	_ads_classic_rot = _to_radians(ads_classic_rotation_degrees)
-	_ads_canted_rot = _to_radians(ads_canted_rotation_degrees)
 
 	_wall_shape = SphereShape3D.new()
 	_wall_shape.radius = wall_probe_radius
@@ -323,40 +317,23 @@ func clear_motion_buffer() -> void:
 	_mouse_motion_buffer = Vector2.ZERO
 
 
-## Текущие пределы мёртвой зоны в радианах: (yaw, pitch).
+## Наводка в ADS такая же, как от бедра: те же мёртвая зона, чувствительность
+## и скорость доворота камеры; оружие не прибито к оси камеры.
 func get_deadzone_radians() -> Vector2:
-	var dz_hip := Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
-	var dz_ads_deg := deadzone_ads_classic_degrees if aim_mode == AimMode.CLASSIC else deadzone_ads_canted_degrees
-	var dz_ads := Vector2(deg_to_rad(dz_ads_deg.x), deg_to_rad(dz_ads_deg.y))
-	return dz_hip.lerp(dz_ads, ads_blend)
+	return Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
 
 
 func get_camera_follow_speed() -> float:
-	return lerpf(camera_follow_speed_hip, camera_follow_speed_ads, ads_blend)
+	return camera_follow_speed_hip
 
 
 func get_sensitivity_multiplier() -> float:
-	var ads_mult := ads_sensitivity_multiplier_classic if aim_mode == AimMode.CLASSIC else ads_sensitivity_multiplier_canted
-	return lerpf(1.0, ads_mult, ads_blend)
+	return 1.0
 
 
-## Насколько оружие выравнивается по камере: 0 — полностью следует за aim,
-## 1 — смотрит строго туда же, куда камера.
+## Оружие всегда следует за aim (как от бедра), без выравнивания по камере.
 func get_ads_align() -> float:
-	var align := ads_classic_align if aim_mode == AimMode.CLASSIC else ads_canted_align
-	return ads_blend * align
-
-
-func toggle_aim_mode() -> void:
-	set_aim_mode(AimMode.CANTED if aim_mode == AimMode.CLASSIC else AimMode.CLASSIC)
-
-
-func set_aim_mode(mode: int) -> void:
-	if mode == aim_mode:
-		return
-	aim_mode = mode
-	aim_mode_changed.emit(aim_mode)
-
+	return 0.0
 
 # ---------------------------------------------------------------------------
 # Патроны и перезарядка
@@ -697,11 +674,8 @@ func _physics_process(delta: float) -> void:
 	if _player == null or delta <= 0.0:
 		return
 
-	# Переключение режима прицеливания (V).
-	if Input.is_action_just_pressed("toggle_aim_mode") and _player.input_enabled:
-		toggle_aim_mode()
-
 	_update_ads(delta)
+	_update_lean_anim(delta)
 	_update_sway(delta)
 	_update_recoil(delta)
 	_update_pose_and_transform(delta)
@@ -722,6 +696,17 @@ func _update_ads(delta: float) -> void:
 		ads_blend = target
 	ads_blend = clampf(ads_blend, 0.0, 1.0)
 
+
+## Пружинная анимация наклона оружия (Q/E): лёгкое запаздывание и перелёт.
+func _update_lean_anim(delta: float) -> void:
+	var target := 0.0
+	if _player != null:
+		var lean_value = _player.get("lean_blend")
+		if lean_value != null:
+			target = float(lean_value)
+	_lean_vel += (target - _lean_anim) * lean_spring_stiffness * delta
+	_lean_vel *= exp(-lean_spring_damping * delta)
+	_lean_anim = clampf(_lean_anim + _lean_vel * delta, -1.2, 1.2)
 
 ## Пружинный sway: цель зависит от скорости мыши в пикселях/с.
 ## При остановке мыши цель становится нулевой, а недодемпфированная пружина
@@ -803,16 +788,10 @@ func _update_pose_and_transform(delta: float) -> void:
 	var local_aim_yaw := _smoothed_local_yaw
 	var local_aim_pitch := _smoothed_local_pitch
 
-	# Поза: hip -> выбранный ADS.
-	var mode_f := float(aim_mode)
-	var ads_pos := ads_classic_position.lerp(ads_canted_position, mode_f)
-	var ads_rot := _ads_classic_rot.lerp(_ads_canted_rot, mode_f)
-	var pose_pos := hip_position.lerp(ads_pos, ads_blend)
-	var pose_rot := _hip_rot.lerp(ads_rot, ads_blend)
-
-	# В ADS оружие выравнивается по линии взгляда камеры (полностью или частично).
-	var aim_influence := 1.0 - get_ads_align()
-	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0) * aim_influence
+	# Поза: hip -> ADS (коллиматор); наводка в обоих режимах одинаковая.
+	var pose_pos := hip_position.lerp(ads_classic_position, ads_blend)
+	var pose_rot := _hip_rot.lerp(_ads_classic_rot, ads_blend)
+	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0)
 
 	# Дыхание: едва заметное покачивание в покое.
 	var breath_gain := 1.0 - ads_blend * 0.5
@@ -859,8 +838,10 @@ func _update_pose_and_transform(delta: float) -> void:
 		) * amp
 
 	# Итоговая поза в пространстве камеры (порядок Эйлера YXZ: ry * rx * rz).
-	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
-	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + head_tremor + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
+	var lean_pos := lean_weapon_shift * _lean_anim
+	var lean_rot := _to_radians(lean_weapon_rot_degrees) * _lean_anim
+	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + lean_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
+	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + head_tremor + lean_rot + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
 
 	position = _base_position
 	rotation = _base_euler
@@ -1089,11 +1070,11 @@ func _spawn_tracer(from: Vector3, to: Vector3) -> void:
 	tween.chain().tween_callback(tracer.queue_free)
 
 
-## ЛЦУ и фонарик включаются только в тактическом наклонном прицеливании.
+## ЛЦУ и фонарик включаются при прицеливании (ADS).
 func _update_laser_and_light() -> void:
-	var canted_active := laser_enabled_in_canted_ads and aim_mode == AimMode.CANTED and ads_blend > 0.5
-	flashlight.visible = canted_active
-	if not canted_active:
+	var tactical_active := laser_enabled_in_ads and ads_blend > 0.5
+	flashlight.visible = tactical_active
+	if not tactical_active:
 		laser_beam.visible = false
 		laser_dot.visible = false
 		return

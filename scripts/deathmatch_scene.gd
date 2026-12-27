@@ -77,7 +77,7 @@ func _ready() -> void:
 		player.set_combat_enabled(true, _local_id)
 		player.reset_health()
 		if player.weapon != null:
-			player.weapon.apply_weapon_data(WEAPON_DATA.get_weapon("pistol"), false)
+			player.weapon.apply_weapon_data(WEAPON_DATA.get_weapon("pistol"), true)
 	_current_slot = "secondary"
 	_loadout = {"primary": "", "secondary": "pistol", "third": ""}
 	_slot_states.clear()
@@ -116,6 +116,8 @@ func _ready() -> void:
 		player.aim_yaw = 0.0
 		player.cam_pitch = 0.0
 		player.aim_pitch = 0.0
+		player.lean_input = 0.0
+		player.lean_blend = 0.0
 
 	if player != null and player.weapon != null:
 		player.weapon.refill_ammo()
@@ -313,7 +315,7 @@ func _equip_slot(slot: String, force: bool = false) -> void:
 		_slot_states[_current_slot] = weapon.get_weapon_state()
 		weapon.cancel_reload()
 	var saved: Dictionary = _slot_states.get(slot, {})
-	weapon.apply_weapon_data(WEAPON_DATA.get_weapon(weapon_id), false, saved)
+	weapon.apply_weapon_data(WEAPON_DATA.get_weapon(weapon_id), true, saved)
 	_current_slot = slot
 	var sfx := get_node_or_null("/root/SoundFX")
 	if sfx != null and sfx.has_method("play_2d_named"):
@@ -373,6 +375,8 @@ func _respawn_local(spawn_index: int) -> void:
 		player.aim_yaw = 0.0
 		player.cam_pitch = 0.0
 		player.aim_pitch = 0.0
+		player.lean_input = 0.0
+		player.lean_blend = 0.0
 		if player.has_method("reset_health"):
 			player.reset_health()
 		if player.weapon != null:

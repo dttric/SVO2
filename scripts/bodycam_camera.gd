@@ -1,4 +1,4 @@
-﻿class_name BodycamCamera
+class_name BodycamCamera
 extends Camera3D
 
 ## Камера «нательной камеры» (Bodycam).
@@ -10,7 +10,8 @@ extends Camera3D
 ##
 ## Модуль отвечает за:
 ##  - позиционирование и наклон объектива (pitch приходит из player.cam_pitch);
-##  - покачивание при ходьбе (bobbing) и наклон при стрейфе;
+##  - покачивание при ходьбе (bobbing), наклон при стрейфе и боевые наклоны
+##    корпуса влево/вправо (Q/E) с плавной пружинной анимацией;
 ##  - процедурную тряску (trauma-based camera shake) от шагов, спринта,
 ##    приземления и выстрелов — без искусственной стабилизации;
 ##  - пружинный кик камеры от отдачи;
@@ -24,7 +25,6 @@ extends Camera3D
 @export var base_fov: float = 105.0
 @export var sprint_fov_bonus: float = 3.0
 @export var ads_fov_classic: float = 82.0
-@export var ads_fov_canted: float = 92.0
 @export var fov_smoothing: float = 10.0
 
 @export_group("Ходьба и стрейф")
@@ -36,6 +36,14 @@ extends Camera3D
 @export var strafe_lean_roll_deg: float = 2.6
 @export var lean_smoothing: float = 8.0
 @export var bob_smoothing: float = 14.0
+
+@export_group("Наклоны (Q/E)")
+## Боковое смещение и крен камеры при полном наклоне.
+@export var lean_side_offset: float = 0.32
+@export var lean_roll_deg: float = 13.0
+## Пружина анимации наклона (лёгкий доворот с перелётом).
+@export var lean_spring_stiffness: float = 150.0
+@export var lean_spring_damping: float = 16.0
 
 @export_group("Тряска (Camera Shake)")
 @export var shake_max_pitch_deg: float = 2.4
@@ -62,6 +70,8 @@ var _noise: FastNoiseLite
 var _sprint_blend: float = 0.0
 var _lean_offset: float = 0.0
 var _lean_roll: float = 0.0
+var _side_lean: float = 0.0
+var _side_lean_vel: float = 0.0
 var _bob_pos: Vector3 = Vector3.ZERO
 var _bob_roll: float = 0.0
 var _land_offset: float = 0.0
@@ -114,13 +124,11 @@ func _physics_process(delta: float) -> void:
 	if player == null:
 		return
 
-	# --- Состояние от оружия: ADS и режим прицеливания ---
+	# --- Состояние от оружия: только ADS (режим прицеливания один — коллиматор) ---
 	var weapon = player.get("weapon")
 	var ads_blend: float = 0.0
-	var aim_mode: int = 0
 	if weapon != null:
 		ads_blend = weapon.ads_blend
-		aim_mode = weapon.aim_mode
 
 	var on_floor: bool = player.is_on_floor()
 	var velocity: Vector3 = player.velocity
@@ -136,6 +144,15 @@ func _physics_process(delta: float) -> void:
 	var ads_damp := 1.0 - ads_blend * 0.4
 	_lean_offset = lerpf(_lean_offset, strafe_input * strafe_lean_offset * ads_damp, 1.0 - exp(-lean_smoothing * delta))
 	_lean_roll = lerpf(_lean_roll, -strafe_input * deg_to_rad(strafe_lean_roll_deg) * (1.0 - ads_blend * 0.3), 1.0 - exp(-lean_smoothing * delta))
+
+	# --- Боевой наклон (Q/E): пружинная анимация бокового смещения и крена ---
+	var target_side_lean := 0.0
+	var lean_value = player.get("lean_blend")
+	if lean_value != null:
+		target_side_lean = float(lean_value)
+	_side_lean_vel += (target_side_lean - _side_lean) * lean_spring_stiffness * delta
+	_side_lean_vel *= exp(-lean_spring_damping * delta)
+	_side_lean += _side_lean_vel * delta
 
 	# --- Покачивание при ходьбе (фаза шагов приходит из Player) ---
 	var ground_factor := clampf(horizontal_speed / walk_speed, 0.0, 1.7) if on_floor else 0.0
@@ -182,14 +199,13 @@ func _physics_process(delta: float) -> void:
 	# --- Итоговое положение и поворот объектива ---
 	var cam_pitch: float = player.cam_pitch
 	var bob_pitch := deg_to_rad(walk_bob_roll_deg) * 0.3 * sin(phase * 2.0) * ground_factor * ads_damp
-	position = rest_offset + Vector3(-_lean_offset + _bob_pos.x, _bob_pos.y + _land_offset, 0.0) + pos_shake
+	position = rest_offset + Vector3(-_lean_offset + _side_lean * lean_side_offset + _bob_pos.x, _bob_pos.y + _land_offset, 0.0) + pos_shake
 	rotation = Vector3(
 		cam_pitch + _recoil_pitch + pitch_shake + bob_pitch,
 		yaw_shake + _recoil_yaw,
-		_lean_roll + _bob_roll + roll_shake
+		_lean_roll - _side_lean * deg_to_rad(lean_roll_deg) + _bob_roll + roll_shake
 	)
 
 	# --- FOV: 105° в hip, бонус на спринте, сужение в ADS ---
-	var ads_fov := ads_fov_classic if aim_mode == 0 else ads_fov_canted
-	var target_fov := lerpf(base_fov + sprint_fov_bonus * _sprint_blend * (1.0 - ads_blend), ads_fov, ads_blend)
+	var target_fov := lerpf(base_fov + sprint_fov_bonus * _sprint_blend * (1.0 - ads_blend), ads_fov_classic, ads_blend)
 	fov = lerpf(fov, target_fov, 1.0 - exp(-fov_smoothing * delta))

@@ -9,21 +9,20 @@ extends Control
 
 const DEBUFFS := preload("res://scripts/debuff_data.gd")
 const CARD_SIZE := Vector2(176.0, 148.0)
-const BODY_CX := 102.0
-const BODY_TOP := 18.0
+const BODY_CX := 104.0
+const BODY_TOP := 20.0
 const BODY_SCALE := 0.9
 const HEALTHY_COLOR := Color(0.93, 0.95, 0.97, 1.0)
 const INJURED_COLOR := Color(0.86, 0.16, 0.13, 1.0)
 ## Прямоугольники частей тела в локальных координатах силуэта (x от центра).
 const PART_RECTS: Array[Dictionary] = [
-	{"key": "head", "rect": Rect2(-13.0, 0.0, 26.0, 20.0)},
-	{"key": "torso", "rect": Rect2(-26.0, 24.0, 52.0, 42.0)},
-	{"key": "arm_left", "rect": Rect2(-42.0, 26.0, 12.0, 46.0)},
-	{"key": "arm_right", "rect": Rect2(30.0, 26.0, 12.0, 46.0)},
-	{"key": "leg_left", "rect": Rect2(-24.0, 70.0, 21.0, 54.0)},
-	{"key": "leg_right", "rect": Rect2(3.0, 70.0, 21.0, 54.0)},
+	{"key": "head", "rect": Rect2(-12.0, 0.0, 24.0, 20.0)},
+	{"key": "torso", "rect": Rect2(-23.0, 21.0, 46.0, 45.0)},
+	{"key": "arm_left", "rect": Rect2(-34.0, 23.0, 10.0, 49.0)},
+	{"key": "arm_right", "rect": Rect2(24.0, 23.0, 10.0, 49.0)},
+	{"key": "leg_left", "rect": Rect2(-22.0, 67.0, 20.0, 57.0)},
+	{"key": "leg_right", "rect": Rect2(2.0, 67.0, 20.0, 57.0)},
 ]
-
 var hp: float = 100.0
 var max_hp: float = 100.0
 var part_damage: Dictionary = {

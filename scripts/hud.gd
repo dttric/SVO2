@@ -184,15 +184,11 @@ func _on_target_hit(points: int) -> void:
 		_crosshair.show_hit_marker()
 
 
-func _on_aim_mode_changed(mode: int) -> void:
+func _on_aim_mode_changed(_mode: int) -> void:
 	if _mode_label == null:
 		return
-	if mode == 1:
-		_mode_label.text = "ПРИЦЕЛ · НАКЛОН + ЛЦУ"
-		_mode_label.modulate = Color(0.82, 0.7, 0.46)
-	else:
-		_mode_label.text = "ПРИЦЕЛ · КОЛЛИМАТОР"
-		_mode_label.modulate = Color(0.85, 0.83, 0.78)
+	_mode_label.text = "ПРИЦЕЛ · КОЛЛИМАТОР"
+	_mode_label.modulate = Color(0.85, 0.83, 0.78)
 
 
 func _format_score() -> String:

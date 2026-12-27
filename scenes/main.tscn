@@ -610,22 +610,6 @@ theme_override_font_sizes/font_size = 30
 text = "СЧЁТ  0000"
 horizontal_alignment = 2
 
-[node name="HintLabel" type="Label" parent="HUD"]
-layout_mode = 3
-anchors_preset = 2
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_left = 24.0
-offset_top = -52.0
-offset_right = 1250.0
-offset_bottom = -22.0
-grow_vertical = 0
-theme_override_colors/font_color = Color(0.62, 0.62, 0.58, 0.85)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
-theme_override_constants/outline_size = 6
-theme_override_font_sizes/font_size = 15
-text = "WASD — ход    Space — прыжок    Shift — спринт    Ctrl — присед    ЛКМ — огонь    ПКМ — прицел    R — перезарядка    B — оружие (1–5 / колесо)    V — прицел    Esc — пауза"
-
 [node name="NetLabel" type="Label" parent="HUD"]
 layout_mode = 3
 anchors_preset = 3

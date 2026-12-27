@@ -125,7 +125,7 @@ func _build_menu() -> void:
 	column.add_child(expand)
 
 	var footer := Label.new()
-	footer.text = "WASD — движение · ПКМ — прицел · V — режим прицела · Esc — пауза · SVO2 // v0.7"
+	footer.text = "WASD — движение · ПКМ — прицел · Q/E — наклоны · Esc — пауза · SVO2 // v0.7"
 	UIStyle.style_label(footer, 14, UIStyle.COLOR_TEXT_DIM)
 	column.add_child(footer)
 
