@@ -69,6 +69,9 @@ enum AimMode { CLASSIC = 0, CANTED = 1 }
 ## Насколько в ADS оружие выравнивается по линии камеры (1 — полностью).
 @export var ads_classic_align: float = 1.0
 @export var ads_canted_align: float = 0.35
+## Скорость слежения оружия (и прицела) за мышью внутри Free-Aim, 1/с.
+## Меньше — оружие перемещается медленнее/плавнее; камера при этом не двигается.
+@export var weapon_aim_follow_speed: float = 16.0
 
 @export_group("Sway / инерция")
 ## Жёстче и быстрее: наводка должна быть резкой, без заметного отставания оружия.
@@ -187,6 +190,9 @@ var _player: Node
 var _hip_rot: Vector3
 var _ads_classic_rot: Vector3
 var _ads_canted_rot: Vector3
+var _smoothed_local_yaw: float = 0.0
+var _smoothed_local_pitch: float = 0.0
+var _aim_smoothing_ready: bool = false
 
 var _time: float = 0.0
 var _mouse_motion_buffer: Vector2 = Vector2.ZERO
@@ -240,6 +246,7 @@ func _ready() -> void:
 
 	# Модели всех видов оружия (пистолет, ПП, дробовик, винтовка, снайперка).
 	_init_weapon_models()
+	_snap_weapon_aim()
 
 	# Патроны и звуковая система (выстрелы, перезарядка, пустой магазин, гильзы, эхо).
 	_init_ammo()
@@ -274,6 +281,16 @@ func _init_weapon_models() -> void:
 		_model_root.add_child(model)
 		_weapon_models[weapon_id] = model
 	_apply_weapon_visuals()
+
+
+## Точное выставление сглаженного прицела (сразу после старта/смены оружия).
+func _snap_weapon_aim() -> void:
+	if _player == null:
+		_aim_smoothing_ready = false
+		return
+	_smoothed_local_yaw = wrapf(float(_player.aim_yaw) - float(_player.cam_yaw), -PI, PI)
+	_smoothed_local_pitch = float(_player.aim_pitch) - float(_player.cam_pitch)
+	_aim_smoothing_ready = true
 
 
 ## Показывает модель текущего оружия и переставляет дуло/ЛЦУ/фонарик под неё.
@@ -435,6 +452,7 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 			reserve_ammo = maxi(int(saved_state.get("reserve", reserve_ammo)), 0)
 		_chambered = bool(saved_state.get("chambered", _chambered))
 	_apply_weapon_visuals()
+	_snap_weapon_aim()
 	if _sound != null:
 		_shot_sound = _sound.get_profile(current_weapon_id)
 		_sound.prepare_weapon(current_weapon_id)
@@ -770,8 +788,19 @@ func _update_pose_and_transform(delta: float) -> void:
 	var cam_pitch: float = _player.cam_pitch
 
 	# Свободный прицел: насколько ствол ушёл от оптической оси камеры (внутри deadzone).
-	var local_aim_yaw := wrapf(aim_yaw - cam_yaw, -PI, PI)
-	var local_aim_pitch := aim_pitch - cam_pitch
+	# Оружие и прицел догоняют цель чуть медленнее мыши (сглаживание), камера стоит.
+	var target_local_yaw := wrapf(aim_yaw - cam_yaw, -PI, PI)
+	var target_local_pitch := aim_pitch - cam_pitch
+	if not _aim_smoothing_ready:
+		_smoothed_local_yaw = target_local_yaw
+		_smoothed_local_pitch = target_local_pitch
+		_aim_smoothing_ready = true
+	else:
+		var follow := 1.0 - exp(-maxf(weapon_aim_follow_speed, 0.0) * delta)
+		_smoothed_local_yaw = lerp_angle(_smoothed_local_yaw, target_local_yaw, follow)
+		_smoothed_local_pitch = lerpf(_smoothed_local_pitch, target_local_pitch, follow)
+	var local_aim_yaw := _smoothed_local_yaw
+	var local_aim_pitch := _smoothed_local_pitch
 
 	# Поза: hip -> выбранный ADS.
 	var mode_f := float(aim_mode)
