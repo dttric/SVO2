@@ -15,6 +15,7 @@ const HP_INDICATOR = preload("res://scripts/hp_indicator.gd")
 const DEBUFF_CHIP = preload("res://scripts/debuff_chip.gd")
 const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
 const WEAPON_WHEEL = preload("res://scripts/weapon_wheel.gd")
+const DAMAGE_OVERLAY = preload("res://scripts/damage_overlay.gd")
 const SCOPE_OVERLAY = preload("res://scripts/scope_overlay.gd")
 
 @export var player_path: NodePath = ^"../Player"
@@ -23,6 +24,8 @@ var _crosshair: Control
 var _match_label: Label
 var _scoreboard_label: Label
 var _killfeed_label: Label
+var _damage_overlay: Control
+var _hp_flash_tween: Tween
 var _hp_widget: Control
 var _debuff_box: VBoxContainer
 var _debuff_chips: Dictionary = {}
@@ -48,6 +51,7 @@ var _last_state: Dictionary = {}
 func _ready() -> void:
 	layer = 2
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_build_damage_overlay()
 	_build_head_overlay()
 	_build_crosshair()
 	_build_hud()
@@ -163,6 +167,14 @@ func _update_debuff_chips(state: Dictionary) -> void:
 		head_chip.visible = head_trauma > 0.001
 		if head_trauma > 0.001:
 			head_chip.set_label("Голова: прицел %d%%" % int(round(head_trauma * 100.0)))
+
+
+## Экранные эффекты потери здоровья: самый нижний слой HUD, под виньеткой
+## травмы головы, прицелом и виджетами.
+func _build_damage_overlay() -> void:
+	_damage_overlay = DAMAGE_OVERLAY.new()
+	_damage_overlay.name = "DamageOverlay"
+	add_child(_damage_overlay)
 
 
 func _build_head_overlay() -> void:
@@ -355,6 +367,24 @@ func flash_hit_marker() -> void:
 		_crosshair.show_hit_marker()
 
 
+## Импульс визуального импакта от потери здоровья (вызывается сценой по попаданию):
+## amount — реально потерянные HP, killed — смертельный удар.
+func trigger_damage_feedback(amount: float, killed: bool = false) -> void:
+	if _damage_overlay != null and _damage_overlay.has_method("apply_damage"):
+		_damage_overlay.apply_damage(amount, killed)
+	_flash_hp_widget(killed)
+
+
+func _flash_hp_widget(killed: bool = false) -> void:
+	if _hp_widget == null:
+		return
+	if _hp_flash_tween != null and _hp_flash_tween.is_valid():
+		_hp_flash_tween.kill()
+	_hp_widget.modulate = Color(1.95, 0.34, 0.28, 1.0) if killed else Color(1.72, 0.42, 0.36, 1.0)
+	_hp_flash_tween = create_tween()
+	_hp_flash_tween.tween_property(_hp_widget, "modulate", Color.WHITE, 0.5 if killed else 0.38).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
 func push_killfeed(text: String) -> void:
 	_killfeed.append({"text": text, "ttl": 6.0})
 	if _killfeed.size() > 5:
@@ -391,6 +421,8 @@ func set_scene_state(state: Dictionary) -> void:
 	var parts: Dictionary = state.get("part_damage", {})
 	if _hp_widget != null and _hp_widget.has_method("set_health"):
 		_hp_widget.set_health(hp, max_hp, parts)
+	if _damage_overlay != null and _damage_overlay.has_method("set_health_state"):
+		_damage_overlay.set_health_state(hp, max_hp, alive)
 	_update_debuff_chips(state)
 	if _head_overlay != null:
 		var head_trauma := clampf(float(state.get("head_trauma", 0.0)), 0.0, 1.0)

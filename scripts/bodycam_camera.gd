@@ -61,6 +61,16 @@ extends Camera3D
 @export var recoil_stiffness: float = 240.0
 @export var recoil_damping: float = 24.0
 
+@export_group("Реакция на урон")
+## Минимальная/максимальная «травма» тряски за одно попадание (амплитуда = trauma^2).
+@export var damage_trauma_min: float = 0.34
+@export var damage_trauma_max: float = 0.78
+## Потеря скольких HP за один удар даёт максимальную реакцию.
+@export var damage_full_at_hp: float = 55.0
+## Импульс пружины камеры (рад/с): камера клюёт вниз и слегка уходит вбок.
+@export var damage_flinch_pitch_vel: float = 1.25
+@export var damage_flinch_yaw_vel: float = 1.05
+
 # Публичная статистика (используется тестами и отладкой).
 var footsteps_count: int = 0
 var landings_count: int = 0
@@ -102,6 +112,24 @@ func add_trauma(amount: float) -> void:
 func add_recoil(pitch_kick_velocity: float, yaw_kick_velocity: float = 0.0) -> void:
 	_recoil_pitch_vel += pitch_kick_velocity
 	_recoil_yaw_vel += yaw_kick_velocity
+
+
+## Реакция объектива на потерю здоровья: тряска + короткий «клевок» вниз/вбок,
+## возвращаемый пружиной отдачи. Сила растёт с потерей HP; смертельный удар — максимальный.
+func on_damage_taken(health_lost: float, killed: bool = false) -> void:
+	if health_lost <= 0.0 and not killed:
+		return
+	var amount := clampf(health_lost / maxf(damage_full_at_hp, 0.01), 0.0, 1.0)
+	var trauma := lerpf(damage_trauma_min, damage_trauma_max, amount)
+	if killed:
+		trauma = maxf(trauma, damage_trauma_max)
+	add_trauma(trauma)
+	var flinch := 0.45 + 0.55 * amount
+	var side := 1.0 if randf() >= 0.5 else -1.0
+	add_recoil(
+		-damage_flinch_pitch_vel * flinch,
+		side * damage_flinch_yaw_vel * flinch * randf_range(0.55, 1.0)
+	)
 
 
 ## Вызывается игроком при каждом шаге.

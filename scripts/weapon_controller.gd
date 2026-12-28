@@ -12,7 +12,8 @@ extends Node3D
 ##     красная точка в центре, маленькая мёртвая зона и пониженная
 ##     чувствительность; плюс пружинные анимации наклонов Q/E;
 ##  3) пружинная инерция: sway от мыши, покачивание, отдача и наклоны с overshoot;
-##  4) увод от стен: sphere trace от плеча к дулу, оттягивание и подъём ствола;
+##  4) увод от стен: sphere trace от основания оружия к дулу; при упоре ствол
+##     оттягивается назад вдоль оси камеры, без доворота и подъёма ствола;
 ##  5) выстрел строго по физическому вектору ствола (Muzzle Forward -Z),
 ##     а не из центра экрана.
 
@@ -133,16 +134,12 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 
 @export_group("Коллизии со стенами (Weapon Avoidance)")
 @export var wall_enabled: bool = true
-@export var wall_probe_radius: float = 0.07
-## Выступ дула за препятствие (м), при котором увод максимален.
-@export var wall_block_distance: float = 0.2
-## Максимальное оттягивание оружия назад (+Z к камере), м.
-@export var wall_max_retract: float = 0.24
-## Максимальный подъём оружия вверх, м.
-@export var wall_max_raise: float = 0.1
-## Максимальный подъём ствола вверх, градусы.
-@export var wall_max_pitch_deg: float = 68.0
-@export var wall_margin: float = 0.05
+## Радиус щупа у ствола, м (толщина ствола + небольшой зазор).
+@export var wall_probe_radius: float = 0.04
+## Максимальное оттягивание оружия назад (+Z к камере), м. Реальное оттягивание
+## дополнительно ограничивается длиной текущего оружия до плоскости камеры.
+@export var wall_max_retract: float = 0.85
+@export var wall_margin: float = 0.04
 @export var wall_retract_speed: float = 34.0
 @export var wall_return_speed: float = 16.0
 
@@ -168,7 +165,7 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 var ads_blend: float = 0.0
 ## Оставлено для совместимости сетевых флагов; режим прицеливания теперь один.
 var aim_mode: int = 0
-## Текущая интенсивность увода от стены (0..1) и фактическое оттягивание (м).
+## Текущая интенсивность оттягивания от стены (0..1) и фактическое оттягивание (м).
 var wall_block: float = 0.0
 var wall_retract: float = 0.0
 var last_shot_origin: Vector3 = Vector3.ZERO
@@ -1027,6 +1024,8 @@ func _update_pose_and_transform(delta: float) -> void:
 	var pose_rot := _hip_rot.lerp(_ads_classic_rot, ads_blend)
 
 	# В ADS оружие выравнивается по линии взгляда камеры: красная точка всегда в центре.
+	# Вместе со свободным прицелом гасим и анимацию наклона Q/E — иначе в оптике
+	# доворот оружия на пару градусов уводит перекрестие на десятки пикселей.
 	var aim_influence := 1.0 - get_ads_align()
 	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0) * aim_influence
 
@@ -1103,8 +1102,10 @@ func _update_pose_and_transform(delta: float) -> void:
 		) * amp
 
 	# Итоговая поза в пространстве камеры (порядок Эйлера YXZ: ry * rx * rz).
-	var lean_pos := lean_weapon_shift * _lean_anim
-	var lean_rot := _to_radians(lean_weapon_rot_degrees) * _lean_anim
+	# Наклон Q/E в hip анимирует оружие, а в ADS камера сама кренится и смещается,
+	# поэтому доворот/сдвиг оружия от наклона плавно сходят на нет.
+	var lean_pos := lean_weapon_shift * _lean_anim * aim_influence
+	var lean_rot := _to_radians(lean_weapon_rot_degrees) * _lean_anim * aim_influence
 	_base_position = pose_pos + Vector3(_sway_pos.x, _sway_pos.y, 0.0) + bob_pos + breath_pos + lean_pos + Vector3(0.0, 0.0, _recoil_back) + reload_pos
 	_base_euler = pose_rot + aim_rot + _sway_rot + bob_rot + breath_rot + head_tremor + lean_rot + Vector3(_recoil_pitch, _recoil_yaw, 0.0) + reload_rot
 
@@ -1112,21 +1113,35 @@ func _update_pose_and_transform(delta: float) -> void:
 	rotation = _base_euler
 
 
-## Увод оружия от стен: sphere trace от плеча к дулу.
-## Если на пути препятствие — оружие оттягивается назад (+Z к камере),
-## приподнимается и поднимает ствол, чтобы не пройти сквозь геометрию.
+## Максимально полезное оттягивание для текущего оружия в его базовой позе:
+## не дальше плоскости камеры (дальше оружие просто уходит за камеру).
+func _get_wall_max_retract() -> float:
+	if _camera == null or muzzle == null:
+		return maxf(wall_max_retract, 0.0)
+	var muzzle_forward := -_camera.to_local(muzzle.global_position).z
+	return clampf(minf(wall_max_retract, muzzle_forward), 0.0, 2.0)
+
+
+## Увод оружия от стен: sphere trace от основания оружия к дулу в базовой позе.
+## Если ствол упирается в геометрию — оружие только оттягивается назад вдоль
+## оптической оси камеры (+Z). Поворот не меняется, поэтому прицел, красная
+## точка в ADS и направление выстрела (Muzzle -Z) остаются прежними.
+## Базовая поза (после _update_pose_and_transform) уже учитывает присед, наклон
+## и покачивание камеры, поэтому за низким укрытием в приседе щуп не режет
+## край укрытия «грудью стоящего игрока».
 func _update_wall_avoidance(delta: float) -> void:
-	var desired_block := 0.0
-	if wall_enabled and _wall_shape != null:
-		var shoulder_world: Vector3 = _player.to_global(Vector3(0.0, 1.32, 0.0))
+	var max_retract := _get_wall_max_retract()
+	var desired_retract := 0.0
+	if wall_enabled and _wall_shape != null and max_retract > 0.0:
+		var probe_origin: Vector3 = global_position
 		var muzzle_world: Vector3 = muzzle.global_position
-		var motion := muzzle_world - shoulder_world
+		var motion := muzzle_world - probe_origin
 		var motion_length := motion.length()
 		if motion_length > 0.01:
 			var space := get_world_3d().direct_space_state
 			var params := PhysicsShapeQueryParameters3D.new()
 			params.shape = _wall_shape
-			params.transform = Transform3D(Basis.IDENTITY, shoulder_world)
+			params.transform = Transform3D(Basis.IDENTITY, probe_origin)
 			params.motion = motion
 			params.collide_with_bodies = true
 			params.collide_with_areas = false
@@ -1135,19 +1150,18 @@ func _update_wall_avoidance(delta: float) -> void:
 			if fractions.size() >= 2:
 				var safe_fraction := fractions[0]
 				if safe_fraction < 1.0:
-					var hit_distance := safe_fraction * motion_length
-					var overhang := motion_length - hit_distance
-					desired_block = clampf((overhang + wall_margin) / maxf(wall_block_distance, 0.01), 0.0, 1.0)
+					var overhang := motion_length * (1.0 - safe_fraction)
+					desired_retract = clampf(overhang + wall_margin, 0.0, max_retract)
 
-	# Быстро уводим при приближении к стене, плавно возвращаем при отходе.
-	var speed := wall_retract_speed if desired_block > wall_block else wall_return_speed
-	wall_block = lerpf(wall_block, desired_block, 1.0 - exp(-speed * delta))
-	if wall_block < 0.0005 and desired_block == 0.0:
-		wall_block = 0.0
+	# Быстро оттягиваем при приближении к стене, плавно возвращаем при отходе.
+	var speed := wall_retract_speed if desired_retract > wall_retract else wall_return_speed
+	wall_retract = lerpf(wall_retract, desired_retract, 1.0 - exp(-speed * delta))
+	if wall_retract < 0.0005 and desired_retract == 0.0:
+		wall_retract = 0.0
+	wall_block = clampf(wall_retract / maxf(max_retract, 0.01), 0.0, 1.0)
 
-	wall_retract = wall_block * wall_max_retract
-	position = _base_position + Vector3(0.0, wall_block * wall_max_raise, wall_retract)
-	rotation = _base_euler + Vector3(deg_to_rad(wall_max_pitch_deg) * wall_block, 0.0, 0.0)
+	position = _base_position + Vector3(0.0, 0.0, wall_retract)
+	rotation = _base_euler
 
 
 func _update_flash(delta: float) -> void:

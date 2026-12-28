@@ -86,7 +86,9 @@ func _draw_hp_bar() -> void:
 	if frac > 0.0:
 		var fill_h := maxf(bar_h * frac, 4.0)
 		var fill := StyleBoxFlat.new()
-		fill.bg_color = Color(0.83, 0.86, 0.88, 0.98)
+		# Полоса краснеет по мере потери HP (на 45% и ниже — полностью красная).
+		var low := clampf((0.45 - frac) / 0.45, 0.0, 1.0)
+		fill.bg_color = Color(0.83, 0.86, 0.88, 0.98).lerp(INJURED_COLOR, low)
 		fill.set_corner_radius_all(1)
 		draw_style_box(fill, Rect2(bar_x, bar_bottom - fill_h, bar_w, fill_h))
 

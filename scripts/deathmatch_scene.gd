@@ -332,8 +332,18 @@ func _equip_slot(slot: String, force: bool = false) -> void:
 ## Вызывается Online по RPC _rpc_dm_damage на всех пирах.
 func handle_dm_damage(victim_id: int, part: String, final_damage: float, new_hp: float, attacker_id: int, killed: bool) -> void:
 	if victim_id == _local_id:
+		var hp_before := 100.0
+		if player != null and player.health != null:
+			hp_before = float(player.health.hp)
 		if player != null and player.has_method("apply_server_damage"):
 			player.apply_server_damage(part, final_damage, new_hp)
+		var hp_after := new_hp
+		if player != null and player.health != null:
+			hp_after = float(player.health.hp)
+		var lost := maxf(hp_before - hp_after, 0.0)
+		# Визуальный импакт: вспышка/виньетка, низкое HP/смерть и реакция HUD.
+		if (lost > 0.0 or killed) and hud != null and hud.has_method("trigger_damage_feedback"):
+			hud.trigger_damage_feedback(lost, killed)
 		if killed:
 			_on_local_death()
 	if attacker_id == _local_id and victim_id != _local_id and hud != null:

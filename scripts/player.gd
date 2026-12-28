@@ -310,8 +310,14 @@ func get_hitbox_rids() -> Array[RID]:
 
 
 func apply_server_damage(part: String, final_damage: float, new_hp: float) -> void:
-	if health != null:
-		health.apply_damage(part, final_damage, new_hp)
+	if health == null:
+		return
+	var hp_before := float(health.hp)
+	health.apply_damage(part, final_damage, new_hp)
+	# Реакция камеры на потерю HP: тряска + короткий клевок вниз/вбок.
+	var lost := maxf(hp_before - float(health.hp), 0.0)
+	if lost > 0.0 and camera != null and camera.has_method("on_damage_taken"):
+		camera.on_damage_taken(lost, float(health.hp) <= 0.0)
 
 
 func reset_health() -> void:
