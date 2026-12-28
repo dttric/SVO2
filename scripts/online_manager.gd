@@ -42,6 +42,8 @@ const EOS_BUCKET := "SVO2RANGE"
 const TARGET_SYNC_RATE := 20.0
 const PLAYER_SYNC_RATE := 20.0
 const HANDSHAKE_TIMEOUT: float = 6.0
+const EOS_TASK_TIMEOUT_SECONDS: float = 10.0
+const EOS_LOGIN_TIMEOUT_SECONDS: float = 18.0
 
 ## Режимы игры.
 const MODE_RANGE: int = 0
@@ -81,6 +83,7 @@ var local_peer_id: int = 1
 var _in_game: bool = false
 var _leaving: bool = false
 var _eos_busy: bool = false
+var _eos_attempt: int = 0
 var _game_scene: Node = null
 var _avatars: Dictionary = {}                 # peer_id -> remote avatar Node3D
 var _avatars_root: Node3D = null
@@ -198,7 +201,7 @@ func set_display_name(new_name: String) -> void:
 
 
 ## Инициализация EOS (платформа + анонимный вход) или проверка ENet-режима.
-func ensure_ready_async() -> bool:
+func ensure_ready_async(force_version_check: bool = false) -> bool:
 	var hm = get_node_or_null("/root/HMultiplayer")
 	if hm == null:
 		_set_status("error", "СЕТЕВОЙ МОДУЛЬ EOSG НЕДОСТУПЕН")
@@ -210,7 +213,7 @@ func ensure_ready_async() -> bool:
 		var bg := get_node_or_null("/root/BuildGuard")
 		if bg != null:
 			_set_status("connecting", "ПРОВЕРКА ВЕРСИИ СБОРКИ...")
-			var version_allowed: bool = await bg.ensure_online_allowed_async()
+			var version_allowed: bool = await bg.ensure_online_allowed_async(force_version_check)
 			if not is_inside_tree():
 				return false
 			if not version_allowed:
@@ -247,17 +250,57 @@ func ensure_ready_async() -> bool:
 		_set_status("no_credentials", message)
 		return false
 
+	# Вход в EOS идёт в отдельной корутине, а здесь ждём его завершения с жёстким
+	# таймаутом: если EOS SDK завис или пропала сеть до Epic, игрок получит
+	# ошибку и сможет повторить вход, а не бесконечное «EOS: ВХОД...».
 	_eos_busy = true
-	_set_status("connecting", "EOS: ИНИЦИАЛИЗАЦИЯ ПЛАТФОРМЫ...")
+	_eos_attempt += 1
+	var attempt := _eos_attempt
+	var state := {"done": false, "ok": false}
+	_eos_login_attempt(attempt, creds, state)
+	var deadline_msec := Time.get_ticks_msec() + int(EOS_LOGIN_TIMEOUT_SECONDS * 1000.0)
+	while not bool(state.get("done", false)):
+		if Time.get_ticks_msec() >= deadline_msec:
+			if attempt == _eos_attempt:
+				_eos_attempt += 1
+				_eos_busy = false
+				var hauth_now = get_node_or_null("/root/HAuth")
+				if hauth_now != null and hauth_now.has_method("cancel_login_async"):
+					hauth_now.cancel_login_async()
+				_set_status("eos_error", "EOS: ТАЙМАУТ ВХОДА · ПРОВЕРЬТЕ ИНТЕРНЕТ/VPN И НАЖМИТЕ «ПОВТОРИТЬ ВХОД»")
+			return false
+		await get_tree().process_frame
+	if attempt != _eos_attempt:
+		return false
+	return bool(state.get("ok", false))
+
+
+func _eos_login_attempt(attempt: int, creds: Dictionary, state: Dictionary) -> void:
+	var hplatform = get_node_or_null("/root/HPlatform")
+	var hauth = get_node_or_null("/root/HAuth")
+	if hplatform == null or hauth == null:
+		if attempt == _eos_attempt:
+			_eos_busy = false
+			_set_status("error", "МОДУЛИ EOSG (HPlatform/HAuth) НЕ ЗАГРУЖЕНЫ")
+		state["done"] = true
+		state["ok"] = false
+		return
+
 	if not hplatform.is_ready():
+		_set_status("connecting", "EOS: ИНИЦИАЛИЗАЦИЯ ПЛАТФОРМЫ...")
+		hplatform.set("task_network_timeout_seconds", EOS_TASK_TIMEOUT_SECONDS)
 		var credentials = CREDENTIALS_SCRIPT.new()
 		for key in CRED_KEYS:
 			credentials.set(key, str(creds.get(key, "")))
 		var setup_ok: bool = await hplatform.setup_eos_async(credentials)
+		if attempt != _eos_attempt:
+			return
 		if not setup_ok:
 			_eos_busy = false
-			_set_status("error", "EOS: ОШИБКА ЗАПУСКА ПЛАТФОРМЫ (%s)" % _result_text(hplatform.last_result))
-			return false
+			_set_status("eos_error", "EOS: ОШИБКА ЗАПУСКА ПЛАТФОРМЫ: " + _eos_error_text(hplatform.last_result))
+			state["done"] = true
+			state["ok"] = false
+			return
 
 	_set_status("connecting", "EOS: ВХОД...")
 	var logged: bool = false
@@ -270,14 +313,23 @@ func ensure_ready_async() -> bool:
 		logged = await hauth.login_devtool_async(devtool_host, devtool_credential)
 	else:
 		logged = await hauth.login_anonymous_async(display_name)
-
+	if attempt != _eos_attempt:
+		return
 	_eos_busy = false
+	state["done"] = true
+	state["ok"] = logged
 	if not logged:
-		_set_status("error", "EOS: ОШИБКА ВХОДА (%s)" % _result_text(hauth.last_result))
-		return false
-
+		_set_status("eos_error", "EOS: ОШИБКА ВХОДА: " + _eos_error_text(hauth.last_result))
+		return
 	_set_status("ready", "EOS: ВХОД ВЫПОЛНЕН · %s" % display_name)
-	return true
+
+
+func _eos_error_text(result) -> String:
+	var raw := _result_text(result)
+	var lower := raw.to_lower()
+	if lower.contains("noconnection") or lower.contains("timedout") or lower.contains("timeout") or lower.contains("no connection"):
+		return "НЕТ СВЯЗИ С EPIC GAMES · ПРОВЕРЬТЕ ИНТЕРНЕТ/VPN/ФАЕРВОЛ"
+	return raw
 
 
 ## Создать лобби и стать хостом (EOS-лобби + P2P или ENet-сервер).

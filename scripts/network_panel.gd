@@ -16,6 +16,7 @@ var _transport_label: Label
 var _version_label: Label
 var _status_label: Label
 var _help_label: Label
+var _retry_btn: Button
 var _name_edit: LineEdit
 var _actions_box: VBoxContainer
 var _lobby_box: VBoxContainer
@@ -95,6 +96,14 @@ func _build() -> void:
 	_help_label.text = "EOS не настроен. Скопируйте eos.cfg.example в eos.cfg рядом с project.godot и укажите Product ID, Sandbox ID, Deployment ID, Client ID и Client Secret из Epic Developer Portal (Product Settings → Clients). Для запуска двух копий на одном ПК используйте Epic Dev Auth Tool и флаг --eos-devtool=Player2. Без EOS-ключей можно тестировать сеть через ENet: запуск с --eosg-transport=enet."
 	UIStyle.style_label(_help_label, 13, Color(0.78, 0.66, 0.5))
 	box.add_child(_help_label)
+
+	_retry_btn = Button.new()
+	_retry_btn.text = "ПОВТОРИТЬ ВХОД"
+	_retry_btn.custom_minimum_size = Vector2(0, 42)
+	_retry_btn.visible = false
+	UIStyle.style_button(_retry_btn, 18, HORIZONTAL_ALIGNMENT_CENTER)
+	_retry_btn.pressed.connect(_on_retry_pressed)
+	box.add_child(_retry_btn)
 
 	# Имя игрока.
 	var name_row := HBoxContainer.new()
@@ -266,6 +275,8 @@ func _refresh() -> void:
 		_transport_label.text = "EOSG НЕДОСТУПЕН"
 		_status_label.text = "СЕТЕВОЙ МОДУЛЬ НЕ ЗАГРУЖЕН"
 		_help_label.visible = true
+		if _retry_btn != null:
+			_retry_btn.visible = false
 		_actions_box.visible = true
 		_lobby_box.visible = false
 		for button in [_host_btn, _quick_btn, _join_btn, _back_btn]:
@@ -283,7 +294,7 @@ func _refresh() -> void:
 		_version_label.text = "СБОРКА: защита версий недоступна"
 	_status_label.text = str(online.status_text)
 	var code := str(online.status_code)
-	_help_label.visible = code == "no_credentials" or code == "error" or code == "obsolete"
+	_help_label.visible = code == "no_credentials"
 
 	var online_active: bool = online.is_online()
 	_actions_box.visible = not online_active
@@ -299,6 +310,11 @@ func _refresh() -> void:
 	_join_btn.disabled = not can_act
 	_join_edit.editable = not _busy
 	_back_btn.disabled = _busy
+	if _retry_btn != null:
+		var show_retry: bool = not online_active and (code == "eos_error" or code == "obsolete" or code == "error" or code == "no_credentials")
+		_retry_btn.visible = show_retry
+		_retry_btn.text = "ПОВТОРИТЬ ПРОВЕРКУ" if code == "obsolete" else "ПОВТОРИТЬ ВХОД"
+		_retry_btn.disabled = _busy or code == "connecting"
 
 	# Режим матча: выбирает хост (или игрок до создания лобби).
 	var current_selected_mode: int = int(online.get_game_mode())
@@ -366,6 +382,14 @@ func _do_join() -> void:
 
 func _do_leave() -> void:
 	await _online.leave_session()
+
+
+func _do_retry() -> void:
+	await _online.ensure_ready_async(true)
+
+
+func _on_retry_pressed() -> void:
+	_run_action(_do_retry)
 
 
 func _on_host_pressed() -> void:
