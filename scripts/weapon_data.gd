@@ -13,6 +13,7 @@ const DEFAULT_ORDER: Array[String] = ["pistol", "smg", "shotgun", "rifle", "snip
 const FALLBACK_WEAPONS := {
 	"pistol": {
 		"name": "Пистолет P-9", "category": "ПИСТОЛЕТЫ", "slot": "secondary",
+		"weight": 0.95, "ads_fov": 90.0,
 		"damage": 18.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 0.85, "move_spread_deg": 0.9, "air_spread_deg": 2.4, "automatic": false,
 		"head_multiplier": 3.0, "fire_rate": 5.5, "magazine": 12, "reserve": 36,
@@ -23,6 +24,7 @@ const FALLBACK_WEAPONS := {
 	},
 	"smg": {
 		"name": "ПП «Вектор»", "category": "ПИСТОЛЕТЫ-ПУЛЕМЁТЫ", "slot": "primary",
+		"weight": 2.5, "ads_fov": 86.0,
 		"damage": 16.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 1.15, "move_spread_deg": 1.2, "air_spread_deg": 2.8, "automatic": true,
 		"head_multiplier": 1.7, "fire_rate": 11.0, "magazine": 25, "reserve": 75,
@@ -33,6 +35,7 @@ const FALLBACK_WEAPONS := {
 	},
 	"shotgun": {
 		"name": "Дробовик «Кулак»", "category": "ДРОБОВИКИ", "slot": "primary",
+		"weight": 3.3, "ads_fov": 84.0,
 		"damage": 12.0, "pellets": 8, "spread_deg": 3.4,
 		"hip_spread_deg": 0.55, "move_spread_deg": 0.8, "air_spread_deg": 2.0, "automatic": true,
 		"head_multiplier": 1.5, "fire_rate": 1.3, "magazine": 6, "reserve": 24,
@@ -43,6 +46,7 @@ const FALLBACK_WEAPONS := {
 	},
 	"rifle": {
 		"name": "Винтовка АК", "category": "ВИНТОВКИ", "slot": "primary",
+		"weight": 3.7, "ads_fov": 80.0,
 		"damage": 30.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 1.05, "move_spread_deg": 1.1, "air_spread_deg": 2.9, "automatic": true,
 		"head_multiplier": 2.5, "fire_rate": 8.0, "magazine": 30, "reserve": 90,
@@ -53,6 +57,7 @@ const FALLBACK_WEAPONS := {
 	},
 	"sniper": {
 		"name": "Снайперка СВ", "category": "СНАЙПЕРСКИЕ ВИНТОВКИ", "slot": "primary",
+		"weight": 4.4, "ads_fov": 82.0, "scope_zoom": 3.0, "scope_zoom_steps": [1.5, 2.0, 3.0],
 		"damage": 80.0, "pellets": 1, "spread_deg": 0.0,
 		"hip_spread_deg": 2.3, "move_spread_deg": 1.8, "air_spread_deg": 4.5, "automatic": true,
 		"head_multiplier": 3.0, "fire_rate": 0.9, "magazine": 5, "reserve": 20,
@@ -110,6 +115,23 @@ static func _normalize(id: String, entry: Dictionary) -> Dictionary:
 	w["name"] = str(w.get("name", id))
 	w["category"] = str(w.get("category", "ОРУЖИЕ"))
 	w["slot"] = str(w.get("slot", "primary"))
+	w["weight"] = maxf(float(w.get("weight", 3.0)), 0.05)
+	w["ads_fov"] = clampf(float(w.get("ads_fov", 82.0)), 20.0, 120.0)
+	var scope_zoom := maxf(float(w.get("scope_zoom", 0.0)), 0.0)
+	var steps: Array = []
+	var raw_steps = w.get("scope_zoom_steps", [])
+	if raw_steps is Array:
+		for z in raw_steps:
+			var zv := float(z)
+			if zv > 0.0 and not steps.has(zv):
+				steps.append(zv)
+	if scope_zoom > 0.0 and not steps.has(scope_zoom):
+		steps.append(scope_zoom)
+	steps.sort()
+	if scope_zoom <= 0.0 and not steps.is_empty():
+		scope_zoom = float(steps[steps.size() - 1])
+	w["scope_zoom"] = scope_zoom
+	w["scope_zoom_steps"] = steps
 	w["damage"] = float(w.get("damage", 20.0))
 	w["pellets"] = maxi(1, int(w.get("pellets", 1)))
 	w["spread_deg"] = maxf(float(w.get("spread_deg", 0.0)), 0.0)
@@ -210,7 +232,7 @@ static func get_pellet_directions(direction: Vector3, weapon_id: String, shot_se
 static func format_stats(data: Dictionary) -> String:
 	var pellets := get_pellets(data)
 	if pellets > 1:
-		return "УРОН %d×%d (%d)  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с" % [
+		return "УРОН %d×%d (%d)  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с  ·  ВЕС %.1f КГ" % [
 			int(round(float(data.get("damage", 0.0)))),
 			pellets,
 			int(round(float(data.get("damage", 0.0)) * pellets)),
@@ -218,11 +240,13 @@ static func format_stats(data: Dictionary) -> String:
 			int(round(float(data.get("fire_rate", 1.0)))),
 			int(data.get("magazine", 0)),
 			float(data.get("reload_time", 2.0)),
+			float(data.get("weight", 3.0)),
 		]
-	return "УРОН %d  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с" % [
+	return "УРОН %d  ·  ГОЛОВА ×%.1f  ·  %d ВЫСТР/С  ·  МАГ %d  ·  ПЕРЕЗАРЯДКА %.1f с  ·  ВЕС %.1f КГ" % [
 		int(round(float(data.get("damage", 0.0)))),
 		float(data.get("head_multiplier", 1.5)),
 		int(round(float(data.get("fire_rate", 1.0)))),
 		int(data.get("magazine", 0)),
 		float(data.get("reload_time", 2.0)),
+		float(data.get("weight", 3.0)),
 	]

@@ -118,6 +118,9 @@ func _build() -> void:
 	_name_edit.max_length = 20
 	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_line_edit(_name_edit)
+	_name_edit.text_changed.connect(_on_name_text_changed)
+	_name_edit.text_submitted.connect(_on_name_submitted)
+	_name_edit.focus_exited.connect(_on_name_focus_exited)
 	name_row.add_child(_name_edit)
 
 	# Выбор режима матча (хост; клиенты видят выбор хоста).
@@ -299,7 +302,7 @@ func _refresh() -> void:
 	var online_active: bool = online.is_online()
 	_actions_box.visible = not online_active
 	_lobby_box.visible = online_active
-	_name_edit.editable = not online_active
+	_name_edit.editable = not _busy
 	if not _name_edit.has_focus() and _name_edit.text != str(online.display_name):
 		_name_edit.text = str(online.display_name)
 
@@ -357,9 +360,35 @@ func _format_players(roster: Array, local_id: int) -> String:
 	return "\n".join(lines)
 
 
+func _on_name_text_changed(new_text: String) -> void:
+	if _online == null:
+		return
+	# До входа в лобби применяем имя сразу; в лобби — по Enter/потере фокуса/действию.
+	if not _online.is_online() and new_text.strip_edges() != "":
+		_online.set_display_name(new_text)
+
+
+func _commit_name() -> void:
+	if _online == null or _name_edit == null:
+		return
+	_online.set_display_name(_name_edit.text)
+	if _name_edit.text != str(_online.display_name):
+		_name_edit.text = str(_online.display_name)
+
+
+func _on_name_submitted(_text: String) -> void:
+	_commit_name()
+	_name_edit.release_focus()
+
+
+func _on_name_focus_exited() -> void:
+	_commit_name()
+
+
 func _run_action(action: Callable) -> void:
 	if _busy or _online == null:
 		return
+	_commit_name()
 	_busy = true
 	_refresh()
 	await action.call()

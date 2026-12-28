@@ -6,9 +6,11 @@ extends Node3D
 ## Нода WeaponRig — дочерняя к камере (Bodycam). Скрипт целиком управляет её
 ## локальным положением и поворотом в пространстве камеры:
 ##  1) Free-Aim / Deadzone: отдаёт контроллеру параметры мёртвой зоны,
-##     чувствительности и скорости доворота камеры (общие для hip и ADS);
-##  2) ADS — это только зум (сужение FOV) и небольшое уменьшение разброса:
-##     поза оружия и Free-Aim-наводка те же, что от бедра; плюс наклоны Q/E;
+##     чувствительности и скорости доворота камеры; выравнивает оружие по
+##     линии взгляда в ADS;
+##  2) классический ADS (коллиматор): поза оружия вскидывается к центру кадра,
+##     красная точка в центре, маленькая мёртвая зона и пониженная
+##     чувствительность; плюс пружинные анимации наклонов Q/E;
 ##  3) пружинная инерция: sway от мыши, покачивание, отдача и наклоны с overshoot;
 ##  4) увод от стен: sphere trace от плеча к дулу, оттягивание и подъём ствола;
 ##  5) выстрел строго по физическому вектору ствола (Muzzle Forward -Z),
@@ -42,22 +44,50 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export_group("Позы (в пространстве камеры)")
 @export var hip_position: Vector3 = Vector3(0.20, -0.18, -0.30)
 @export var hip_rotation_degrees: Vector3 = Vector3(0.0, 0.0, -6.0)
+## Классический прицел: красная точка коллиматора выводится точно в центр кадра.
+@export var ads_classic_position: Vector3 = Vector3(0.0, -0.10, -0.235)
+@export var ads_classic_rotation_degrees: Vector3 = Vector3.ZERO
 
 @export_group("Free-Aim / Deadzone")
 ## Пределы мёртвой зоны в градусах: (yaw, pitch).
 ## Hip-зона (свободный ход оружия до поворота камеры) увеличена в 1.7 раза: 8°×5° → 13.6°×8.5°.
 @export var deadzone_hip_degrees: Vector2 = Vector2(13.6, 8.5)
+## В ADS зона маленькая: оружие прибито к камере, доводит прицел сама камера.
+@export var deadzone_ads_classic_degrees: Vector2 = Vector2(0.8, 0.5)
 ## Базовая чувствительность мыши, рад/пиксель.
 @export var mouse_sensitivity: float = 0.0022
+@export var ads_sensitivity_multiplier_classic: float = 0.6
 ## Скорость, с которой камера догоняет оружие, 1/с.
 @export var camera_follow_speed_hip: float = 12.0
-@export var ads_in_speed: float = 30.0
-@export var ads_out_speed: float = 24.0
-## Во сколько раз ADS уменьшает дополнительный разброс от бедра (1.0 — не уменьшает).
-@export var ads_spread_multiplier: float = 0.6
+@export var camera_follow_speed_ads: float = 24.0
+@export var ads_in_speed: float = 25.0
+@export var ads_out_speed: float = 20.0
+## Насколько в ADS оружие выравнивается по линии камеры (1 — полностью).
+@export var ads_classic_align: float = 1.0
 ## Скорость слежения оружия (и прицела) за мышью внутри Free-Aim, 1/с.
 ## Меньше — оружие перемещается медленнее/плавнее; камера при этом не двигается.
-@export var weapon_aim_follow_speed: float = 16.0
+@export var weapon_aim_follow_speed: float = 14.0
+## Чувствительность в оптике: 1.0 — строго 1/зум, 0.0 — как обычный ADS.
+@export_range(0.0, 1.0) var scope_sensitivity_scale: float = 1.0
+
+@export_group("Вес оружия")
+## Опорный вес (кг): относительно него считаются множители тяжести из data/weapons.json.
+@export var weight_reference_kg: float = 3.0
+## Влияние веса на скорость вскидывания/опускания ADS (больше — тяжелее поднимается).
+@export_range(0.0, 1.0) var weight_ads_speed_exponent: float = 0.35
+## Влияние веса на амплитуду sway/покачивания и скорость слежения оружия.
+@export_range(0.0, 1.0) var weight_sway_exponent: float = 0.30
+## Влияние веса на инерцию торможения/стрейфа/приземления.
+@export_range(0.0, 1.0) var weight_lag_exponent: float = 0.45
+## Влияние веса на пружину отдачи (тяжелее — мягче и дольше возвращается).
+@export_range(0.0, 1.0) var weight_recoil_exponent: float = 0.35
+## Замедление ходьбы в ADS: лёгкое оружие — ближе к light, тяжёлое — к heavy.
+@export var ads_move_multiplier_light: float = 0.82
+@export var ads_move_multiplier_heavy: float = 0.55
+## Импульс инерции оружия при торможении/стрейфе/приземлении.
+@export var lag_impulse: float = 0.09
+@export var lag_spring: float = 145.0
+@export var lag_damping: float = 13.5
 
 @export_group("Наклоны (анимация оружия Q/E)")
 ## Смещение и доворот оружия в пространстве камеры при полном наклоне.
@@ -67,7 +97,7 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var lean_spring_damping: float = 15.0
 @export_group("Sway / инерция")
 ## Жёстче и быстрее: наводка должна быть резкой, без заметного отставания оружия.
-@export var sway_stiffness: float = 900.0
+@export var sway_stiffness: float = 720.0
 ## Коэффициент демпфирования: 1 — критическое, <1 — лёгкий overshoot.
 @export var sway_damping_ratio: float = 0.8
 @export var sway_yaw_per_px_s: float = 0.000006
@@ -77,6 +107,7 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var sway_pos_x_per_px_s: float = 0.000002
 @export var sway_pos_y_per_px_s: float = 0.0000015
 @export var sway_max_pos: float = 0.012
+@export var ads_sway_multiplier: float = 0.32
 @export var breathing_angle_deg: float = 0.15
 @export var breathing_pos: float = 0.0012
 
@@ -85,6 +116,7 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var bob_pos_y: float = 0.014
 @export var bob_roll_deg: float = 1.6
 @export var bob_yaw_deg: float = 0.9
+@export var ads_bob_multiplier: float = 0.25
 
 @export_group("Отдача")
 @export var fire_rate: float = 8.0
@@ -94,8 +126,8 @@ const ORIGINAL_VISUAL_NODES: Array[String] = [
 @export var recoil_pitch_impulse: float = 0.85
 @export var recoil_yaw_impulse: float = 0.22
 @export var recoil_back_impulse: float = 0.9
-@export var recoil_stiffness: float = 240.0
-@export var recoil_damping_ratio: float = 0.82
+@export var recoil_stiffness: float = 205.0
+@export var recoil_damping_ratio: float = 0.78
 @export var camera_recoil_kick: float = 0.28
 @export var camera_recoil_trauma: float = 0.10
 
@@ -143,8 +175,49 @@ var last_shot_origin: Vector3 = Vector3.ZERO
 var last_shot_direction: Vector3 = Vector3.ZERO
 
 # --- Патроны и оружие ---
-var current_ammo: int = 0
-var reserve_ammo: int = 0
+# Счётчики патронов хранятся в обфусцированном виде с контрольными тегами:
+# простое сканирование/замена значения магазина через Cheat Engine ломает тег
+# и сбрасывает счётчик (для мультиплеера дополнительно есть проверка на хосте).
+var _ammo_key: int = 0
+var _reserve_key: int = 0
+var _ammo_enc: int = 0
+var _ammo_tag: int = 0
+var _reserve_enc: int = 0
+var _reserve_tag: int = 0
+const _AMMO_OFFSET: int = 0x1F3A5C7
+const _RESERVE_OFFSET: int = 0x2B4D6E9
+const _VAL_MASK: int = 0x7fffffff
+
+var current_ammo: int:
+	get:
+		var cap := maxi(get_magazine_capacity(), 0)
+		var v := _decode_int(_ammo_enc, _ammo_key, _AMMO_OFFSET)
+		if _ammo_tag != _int_tag(v, _ammo_key) or v < 0 or v > cap:
+			_ammo_enc = _encode_int(0, _ammo_key, _AMMO_OFFSET)
+			_ammo_tag = _int_tag(0, _ammo_key)
+			return 0
+		return v
+	set(value):
+		var cap := maxi(get_magazine_capacity(), 0)
+		var v := clampi(value, 0, cap)
+		_ammo_enc = _encode_int(v, _ammo_key, _AMMO_OFFSET)
+		_ammo_tag = _int_tag(v, _ammo_key)
+
+var reserve_ammo: int:
+	get:
+		var v := _decode_int(_reserve_enc, _reserve_key, _RESERVE_OFFSET)
+		var min_v := -1 if infinite_reserve_ammo else 0
+		if _reserve_tag != _int_tag(v, _reserve_key) or v < min_v or v > 10000000:
+			v = -1 if infinite_reserve_ammo else 0
+			_reserve_enc = _encode_int(v, _reserve_key, _RESERVE_OFFSET)
+			_reserve_tag = _int_tag(v, _reserve_key)
+			return v
+		return -1 if infinite_reserve_ammo else v
+	set(value):
+		var v := -1 if infinite_reserve_ammo else maxi(value, 0)
+		_reserve_enc = _encode_int(v, _reserve_key, _RESERVE_OFFSET)
+		_reserve_tag = _int_tag(v, _reserve_key)
+
 var is_reloading: bool = false
 var current_weapon_id: String = "rifle"
 var current_weapon_name: String = "Винтовка АК"
@@ -157,6 +230,13 @@ var current_move_spread: float = 0.0
 var current_air_spread: float = 0.0
 var current_aim_recoil_pitch_deg: float = 0.0
 var current_aim_recoil_yaw_deg: float = 0.0
+## Вес оружия из data/weapons.json (кг) и множители тяжести относительно него.
+var current_weight: float = 3.0
+var current_ads_fov: float = 82.0
+## Оптика: текущая кратность (>0 — снайперский прицел-труба) и доступные ступени.
+var current_scope_zoom: float = 0.0
+var scope_zoom_steps: Array = []
+var _weight_factor: float = 1.0
 var _weapon_models: Dictionary = {}
 var _model_root: Node3D
 
@@ -173,6 +253,7 @@ const SURFACE_FX := preload("res://scripts/surface_fx.gd")
 var _camera: Camera3D
 var _player: Node
 var _hip_rot: Vector3
+var _ads_classic_rot: Vector3
 var _lean_anim: float = 0.0
 var _lean_vel: float = 0.0
 var _smoothed_local_yaw: float = 0.0
@@ -227,6 +308,8 @@ func _ready() -> void:
 	_player = _camera.get_parent() if _camera != null else null
 
 	_hip_rot = _to_radians(hip_rotation_degrees)
+	_ads_classic_rot = _to_radians(ads_classic_rotation_degrees)
+	_weight_factor = clampf(current_weight / maxf(weight_reference_kg, 0.01), 0.55, 1.6)
 
 	_wall_shape = SphereShape3D.new()
 	_wall_shape.radius = wall_probe_radius
@@ -250,6 +333,25 @@ func _ready() -> void:
 	position = hip_position
 	rotation = _hip_rot
 	ammo_changed.emit(current_ammo, reserve_ammo)
+
+
+func _init() -> void:
+	_ammo_key = (randi() & _VAL_MASK) | 1
+	_reserve_key = (randi() & _VAL_MASK) | 1
+	if _reserve_key == _ammo_key:
+		_reserve_key = (_reserve_key + 7919) & _VAL_MASK | 1
+
+
+func _encode_int(v: int, key: int, offset: int) -> int:
+	return ((v ^ key) + offset) & _VAL_MASK
+
+
+func _decode_int(enc: int, key: int, offset: int) -> int:
+	return (((enc - offset) & _VAL_MASK) ^ key) & _VAL_MASK
+
+
+func _int_tag(v: int, key: int) -> int:
+	return ((v * 1103515245 + key * 12345) ^ 0x5A5A5A5A) & _VAL_MASK
 
 
 func _to_radians(degrees: Vector3) -> Vector3:
@@ -317,23 +419,102 @@ func clear_motion_buffer() -> void:
 	_mouse_motion_buffer = Vector2.ZERO
 
 
-## ADS — только зум: наводка, мёртвая зона, чувствительность, скорость
-## доворота камеры и поза оружия полностью совпадают с hip.
+## Текущие пределы мёртвой зоны в радианах: (yaw, pitch).
+## В ADS зона плавно сужается с 13.6°×8.5° до 0.8°×0.5°.
 func get_deadzone_radians() -> Vector2:
-	return Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
+	var dz_hip := Vector2(deg_to_rad(deadzone_hip_degrees.x), deg_to_rad(deadzone_hip_degrees.y))
+	var dz_ads := Vector2(deg_to_rad(deadzone_ads_classic_degrees.x), deg_to_rad(deadzone_ads_classic_degrees.y))
+	return dz_hip.lerp(dz_ads, ads_blend)
 
 
 func get_camera_follow_speed() -> float:
-	return camera_follow_speed_hip
+	return lerpf(camera_follow_speed_hip, camera_follow_speed_ads, ads_blend)
 
 
 func get_sensitivity_multiplier() -> float:
-	return 1.0
+	if is_scope_weapon():
+		# В оптике чувствительность привязана к FOV: ~1/кратность (3× → ×0.33 и т.д.).
+		return lerpf(1.0, lerpf(1.0, 1.0 / maxf(current_scope_zoom, 0.01), scope_sensitivity_scale), ads_blend)
+	return lerpf(1.0, ads_sensitivity_multiplier_classic, ads_blend)
 
 
-## Оружие всегда следует за aim (как от бедра), без выравнивания по камере.
+## Насколько оружие выравнивается по камере: 0 — полностью следует за aim,
+## 1 — смотрит строго туда же, куда камера.
 func get_ads_align() -> float:
-	return 0.0
+	return ads_blend * ads_classic_align
+
+
+## Множитель тяжести оружия относительно опорного веса (weight_reference_kg).
+func get_weight_factor() -> float:
+	return _weight_factor
+
+
+## Скорость ходьбы в ADS: тяжёлое оружие замедляет сильнее.
+func get_ads_move_multiplier() -> float:
+	var w01 := clampf((_weight_factor - 0.55) / 1.0, 0.0, 1.0)
+	return lerpf(ads_move_multiplier_light, ads_move_multiplier_heavy, w01)
+
+
+## Целевой FOV в ADS: свой у каждого оружия; у оптики считается из кратности.
+func get_ads_fov() -> float:
+	if is_scope_weapon():
+		var base := 105.0
+		if _camera != null and _camera.get("base_fov") != null:
+			base = float(_camera.base_fov)
+		return rad_to_deg(2.0 * atan(tan(deg_to_rad(base * 0.5)) / maxf(current_scope_zoom, 0.01)))
+	return current_ads_fov
+
+
+## Есть ли у текущего оружия оптический прицел (труба с кратностью).
+func is_scope_weapon() -> bool:
+	return current_scope_zoom > 0.001
+
+
+func get_scope_zoom() -> float:
+	return current_scope_zoom
+
+
+func _weight_ads_scale() -> float:
+	return 1.0 / pow(_weight_factor, weight_ads_speed_exponent)
+
+
+func _weight_sway_scale() -> float:
+	return pow(_weight_factor, weight_sway_exponent)
+
+
+func _weight_lag_scale() -> float:
+	return pow(_weight_factor, weight_lag_exponent)
+
+
+func _weight_recoil_scale() -> float:
+	return 1.0 / pow(_weight_factor, weight_recoil_exponent)
+
+
+## Колесо мыши в оптике: переключает кратность по scope_zoom_steps.
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_scope_weapon() or scope_zoom_steps.size() < 2:
+		return
+	if _player == null or not _player.input_enabled or ads_blend < 0.5 or is_reloading:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_cycle_scope_zoom(-1)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_cycle_scope_zoom(1)
+			get_viewport().set_input_as_handled()
+
+
+func _cycle_scope_zoom(step: int) -> void:
+	if scope_zoom_steps.is_empty():
+		return
+	var index := 0
+	for i in scope_zoom_steps.size():
+		if absf(float(scope_zoom_steps[i]) - current_scope_zoom) < absf(float(scope_zoom_steps[index]) - current_scope_zoom):
+			index = i
+	index = wrapi(index + step, 0, scope_zoom_steps.size())
+	current_scope_zoom = float(scope_zoom_steps[index])
 
 # ---------------------------------------------------------------------------
 # Патроны и перезарядка
@@ -394,6 +575,17 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	_clear_sound_queue()
 	current_weapon_id = str(data.get("id", "pistol"))
 	current_weapon_name = str(data.get("name", "Оружие"))
+	current_weight = float(data.get("weight", 3.0))
+	current_ads_fov = float(data.get("ads_fov", 82.0))
+	scope_zoom_steps = []
+	var raw_steps = data.get("scope_zoom_steps", [])
+	if raw_steps is Array:
+		for z in raw_steps:
+			scope_zoom_steps.append(float(z))
+	current_scope_zoom = float(data.get("scope_zoom", 0.0))
+	if current_scope_zoom <= 0.0 and not scope_zoom_steps.is_empty():
+		current_scope_zoom = float(scope_zoom_steps[scope_zoom_steps.size() - 1])
+	_weight_factor = clampf(current_weight / maxf(weight_reference_kg, 0.01), 0.55, 1.6)
 	damage = float(data.get("damage", 25.0))
 	head_multiplier = float(data.get("head_multiplier", 2.0))
 	current_pellets = WEAPON_DATA.get_pellets(data)
@@ -439,6 +631,25 @@ func apply_weapon_data(data: Dictionary, infinite_reserve: bool = false, saved_s
 	_shot_age = 10.0
 	_draw_time = 0.0
 	weapon_changed.emit(current_weapon_id)
+	_notify_online_weapon()
+
+
+## Применяет авторитетное количество патронов от хоста (клиент).
+func set_ammo_from_server(new_ammo: int) -> void:
+	current_ammo = clampi(new_ammo, 0, maxi(get_magazine_capacity(), 0))
+	ammo_changed.emit(current_ammo, reserve_ammo)
+
+
+func _notify_online_weapon() -> void:
+	var online := get_node_or_null("/root/Online")
+	if online != null and online.has_method("notify_local_weapon"):
+		online.notify_local_weapon(current_weapon_id)
+
+
+func _notify_online_reload() -> void:
+	var online := get_node_or_null("/root/Online")
+	if online != null and online.has_method("notify_local_reload"):
+		online.notify_local_reload(current_weapon_id, _reload_total_time)
 
 
 ## Текущая ёмкость: magazine_size (+1, если включён патрон в патроннике и он дослан).
@@ -484,6 +695,7 @@ func start_reload() -> bool:
 	is_reloading = true
 	reload_started.emit(_reload_total_time)
 	_queue_reload_sequence(tactical, needed, _reload_total_time)
+	_notify_online_reload()
 	return true
 
 
@@ -692,16 +904,23 @@ func _physics_process(delta: float) -> void:
 	_update_sound_queue(delta)
 	_update_fire(delta)
 	_update_laser_and_light()
+	_update_scope_visibility()
+
+
+func _update_scope_visibility() -> void:
+	if _model_root == null:
+		return
+	# В оптике модель прячется, чтобы труба и руки не перекрывали обзор.
+	var scoped := is_scope_weapon() and ads_blend > 0.55
+	_model_root.visible = not scoped
+	if scoped and muzzle_flash != null:
+		muzzle_flash.visible = false
 
 
 func _update_ads(delta: float) -> void:
 	var want_ads: bool = _player.input_enabled and not is_reloading and Input.is_action_pressed("aim")
 	var target := 1.0 if want_ads else 0.0
-	var speed := ads_in_speed if target > ads_blend else ads_out_speed
-	if current_weapon_id in ["shotgun", "sniper"]:
-		speed *= 0.79
-	elif current_weapon_id == "pistol":
-		speed *= 1.13
+	var speed := (ads_in_speed if target > ads_blend else ads_out_speed) * _weight_ads_scale()
 	ads_blend += (target - ads_blend) * (1.0 - exp(-speed * delta))
 	if absf(target - ads_blend) < 0.001:
 		ads_blend = target
@@ -726,27 +945,31 @@ func _update_sway(delta: float) -> void:
 	var mouse_velocity := _mouse_motion_buffer / delta
 	_mouse_motion_buffer = Vector2.ZERO
 
+	var sway_scale := _weight_sway_scale()
+	var ads_damp := lerpf(1.0, ads_sway_multiplier, ads_blend) * sway_scale
 	var max_angle := deg_to_rad(sway_max_angle_deg)
 
 	var target_rot := Vector3(
 		clampf(mouse_velocity.y * sway_pitch_per_px_s, -max_angle, max_angle),
 		clampf(mouse_velocity.x * sway_yaw_per_px_s, -max_angle, max_angle),
 		clampf(mouse_velocity.x * sway_roll_per_px_s, -max_angle * 0.8, max_angle * 0.8)
-	)
+	) * ads_damp
 
 	var target_pos := Vector2(
 		clampf(-mouse_velocity.x * sway_pos_x_per_px_s, -sway_max_pos, sway_max_pos),
 		clampf(-mouse_velocity.y * sway_pos_y_per_px_s, -sway_max_pos, sway_max_pos)
-	)
+	) * ads_damp
 
-	var damping := 2.0 * sway_damping_ratio * sqrt(sway_stiffness)
+	# Тяжёлое оружие раскачивается мягче и дольше успокаивается.
+	var stiffness := sway_stiffness / maxf(sway_scale, 0.01)
+	var damping := 2.0 * sway_damping_ratio * sqrt(stiffness)
 	var decay := exp(-damping * delta)
 
-	_sway_rot_vel += (target_rot - _sway_rot) * sway_stiffness * delta
+	_sway_rot_vel += (target_rot - _sway_rot) * stiffness * delta
 	_sway_rot_vel *= decay
 	_sway_rot += _sway_rot_vel * delta
 
-	_sway_pos_vel += (target_pos - _sway_pos) * sway_stiffness * delta
+	_sway_pos_vel += (target_pos - _sway_pos) * stiffness * delta
 	_sway_pos_vel *= decay
 	_sway_pos += _sway_pos_vel * delta
 
@@ -757,18 +980,19 @@ func _update_sway(delta: float) -> void:
 
 ## Пружины отдачи: ствол подбрасывает вверх/в сторону и тянет назад (откат).
 func _update_recoil(delta: float) -> void:
-	var damping := 2.0 * recoil_damping_ratio * sqrt(recoil_stiffness)
+	var stiffness := recoil_stiffness * _weight_recoil_scale()
+	var damping := 2.0 * recoil_damping_ratio * sqrt(stiffness)
 	var decay := exp(-damping * delta)
 
-	_recoil_pitch_vel += (0.0 - _recoil_pitch) * recoil_stiffness * delta
+	_recoil_pitch_vel += (0.0 - _recoil_pitch) * stiffness * delta
 	_recoil_pitch_vel *= decay
 	_recoil_pitch += _recoil_pitch_vel * delta
 
-	_recoil_yaw_vel += (0.0 - _recoil_yaw) * recoil_stiffness * delta
+	_recoil_yaw_vel += (0.0 - _recoil_yaw) * stiffness * delta
 	_recoil_yaw_vel *= decay
 	_recoil_yaw += _recoil_yaw_vel * delta
 
-	_recoil_back_vel += (0.0 - _recoil_back) * recoil_stiffness * delta
+	_recoil_back_vel += (0.0 - _recoil_back) * stiffness * delta
 	_recoil_back_vel *= decay
 	_recoil_back += _recoil_back_vel * delta
 
@@ -792,19 +1016,22 @@ func _update_pose_and_transform(delta: float) -> void:
 		_smoothed_local_pitch = target_local_pitch
 		_aim_smoothing_ready = true
 	else:
-		var follow := 1.0 - exp(-maxf(weapon_aim_follow_speed, 0.0) * delta)
+		var follow := 1.0 - exp(-maxf(weapon_aim_follow_speed / maxf(_weight_sway_scale(), 0.01), 0.0) * delta)
 		_smoothed_local_yaw = lerp_angle(_smoothed_local_yaw, target_local_yaw, follow)
 		_smoothed_local_pitch = lerpf(_smoothed_local_pitch, target_local_pitch, follow)
 	var local_aim_yaw := _smoothed_local_yaw
 	var local_aim_pitch := _smoothed_local_pitch
 
-	# ADS не меняет позу оружия: поза и наводка всегда как от бедра.
-	var pose_pos := hip_position
-	var pose_rot := _hip_rot
-	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0)
+	# Поза: hip -> классический ADS (коллиматор).
+	var pose_pos := hip_position.lerp(ads_classic_position, ads_blend)
+	var pose_rot := _hip_rot.lerp(_ads_classic_rot, ads_blend)
 
-	# Дыхание: едва заметное покачивание в покое.
-	var breath_gain := 1.0
+	# В ADS оружие выравнивается по линии взгляда камеры: красная точка всегда в центре.
+	var aim_influence := 1.0 - get_ads_align()
+	var aim_rot := Vector3(local_aim_pitch, local_aim_yaw, 0.0) * aim_influence
+
+	# Дыхание: едва заметное покачивание в покое, в ADS приглушено.
+	var breath_gain := 1.0 - ads_blend * 0.5
 	var breath_angle := deg_to_rad(breathing_angle_deg) * breath_gain
 	var breath_rot := Vector3(
 		sin(_time * 1.3) * 0.6,
@@ -819,7 +1046,7 @@ func _update_pose_and_transform(delta: float) -> void:
 	var gain := clampf(speed / maxf(_player.walk_speed, 0.01), 0.0, 1.7) if grounded else 0.0
 	gain *= 1.45 if _player.is_sprinting else 1.0
 	_stride_gain = lerpf(_stride_gain, gain, 1.0 - exp(-13.0 * delta))
-	gain = _stride_gain
+	gain = _stride_gain * lerpf(1.0, ads_bob_multiplier, ads_blend) * _weight_sway_scale()
 	var phase: float = _player.step_phase + PI * 0.5
 	var bob_pos := Vector3(sin(phase) * bob_pos_x, -absf(sin(phase)) * bob_pos_y, 0.0) * gain
 	var bob_rot := Vector3(
@@ -832,13 +1059,14 @@ func _update_pose_and_transform(delta: float) -> void:
 	var velocity: Vector3 = _player.get_real_velocity()
 	var impulse := _camera.global_basis.inverse() * (velocity - _previous_velocity)
 	_previous_velocity = velocity
-	var weight := 0.76 if current_weapon_id in ["pistol", "smg"] else 1.0
-	_lag_speed -= impulse.limit_length(9.0) * 0.075 * weight
-	_lag_speed = (_lag_speed - _lag * 170.0 * delta) * exp(-16.0 * delta)
+	_lag_speed -= impulse.limit_length(9.0) * lag_impulse * _weight_lag_scale()
+	_lag_speed = (_lag_speed - _lag * lag_spring * delta) * exp(-lag_damping * delta)
 	_lag = (_lag + _lag_speed * delta).limit_length(0.054)
 	var sprinting: bool = _player.is_sprinting and not is_reloading and not Input.is_action_pressed("shoot")
-	_carry = lerpf(_carry, minf(speed / 6.0, 1.0) if sprinting else 0.0, 1.0 - exp(-10.0 * delta))
-	var motion := 1.0
+	var carry_value := minf(speed / 6.0, 1.0) if sprinting else 0.0
+	_carry = lerpf(_carry, carry_value, 1.0 - exp(-10.0 * delta))
+	# Инерция торможения и занос на спринте в ADS приглушаются.
+	var motion := 1.0 - ads_blend
 	bob_pos += (_lag + Vector3(-0.049, -0.035, 0.022) * _carry) * motion
 	bob_rot += Vector3(_lag.y, _lag.x, -_lag.x) * motion
 	bob_rot.z -= 0.35 * _carry * motion
@@ -856,7 +1084,7 @@ func _update_pose_and_transform(delta: float) -> void:
 		# Draw and airborne offsets only move the mesh, never the firing ray.
 		var draw := 1.0 - smoothstep(0.0, 0.26, _draw_time)
 		_air_pose = lerpf(_air_pose, 0.0 if grounded else clampf(_player.velocity.y / 6.0, -1.0, 1.0), 1.0 - exp(-10.0 * delta))
-		var air_offset := _air_pose
+		var air_offset := _air_pose * (1.0 - ads_blend)
 		model.position = Vector3(0, -0.18 * draw - 0.021 * air_offset, 0.055 * draw)
 		model.rotation = Vector3(-0.49 * draw, 0.0, -0.21 * draw + 0.046 * air_offset)
 	var reload_anim := smoothstep(0.0, 0.17, t) * (1.0 - smoothstep(0.78, 1.0, t))
@@ -1043,18 +1271,21 @@ func _apply_aim_recoil() -> void:
 	_player.aim_yaw = wrapf(float(_player.aim_yaw) + yaw_delta, -PI, PI)
 
 
-## Дополнительный разброс от бедра (градусы): зависит от движения/воздуха.
-## В ADS он лишь слегка уменьшается (ads_spread_multiplier), а не обнуляется.
+## Дополнительный разброс от бедра (градусы): чем меньше ADS и чем быстрее
+## движение/в воздухе, тем сложнее попасть. В полном ADS бонус = 0.
 func _get_current_spread_bonus() -> float:
-	var bonus := current_hip_spread
-	if _player != null:
-		var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
-		var walk := maxf(float(_player.walk_speed), 0.01)
-		bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
-		if not _player.is_on_floor():
-			bonus += current_air_spread
-	bonus *= lerpf(1.0, clampf(ads_spread_multiplier, 0.0, 1.0), ads_blend)
-	# Травма головы добавляет разброс даже в ADS.
+	var hip_factor := clampf(1.0 - ads_blend, 0.0, 1.0)
+	var bonus := 0.0
+	if hip_factor > 0.001:
+		bonus = current_hip_spread
+		if _player != null:
+			var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+			var walk := maxf(float(_player.walk_speed), 0.01)
+			bonus += current_move_spread * clampf(speed / walk, 0.0, 1.6)
+			if not _player.is_on_floor():
+				bonus += current_air_spread
+		bonus *= hip_factor
+	# Травма головы добавляет разброс даже в полном ADS.
 	bonus += DEBUFF_DATA.head_spread_deg() * _get_head_trauma_fraction()
 	return maxf(bonus, 0.0)
 
@@ -1075,7 +1306,7 @@ func _show_muzzle_flash() -> void:
 	SURFACE_FX.puff(get_tree().current_scene, muzzle.global_position, -muzzle.global_basis.z, "gas")
 
 
-## В режиме «ADS-зум» ЛЦУ и фонарик не включаются (поза и поведение как от бедра).
+## В классическом ADS работает только коллиматор: ЛЦУ и фонарик не включаются.
 func _update_laser_and_light() -> void:
 	if flashlight != null:
 		flashlight.visible = false

@@ -442,7 +442,7 @@ func _handle_movement(delta: float) -> void:
 	var speed_limit := sprint_speed if is_sprinting else walk_speed
 	speed_limit *= lerpf(1.0, crouch_speed_multiplier, crouch_blend)
 	speed_limit *= slow_mult
-	speed_limit *= lerpf(1.0, 0.70, weapon.ads_blend)
+	speed_limit *= lerpf(1.0, weapon.get_ads_move_multiplier(), weapon.ads_blend)
 	speed_limit *= lerpf(0.76, 1.0, clampf(forward_dot + 0.6, 0.0, 1.0)) if input_direction != Vector2.ZERO else 1.0
 	_current_max_speed = speed_limit
 
@@ -513,6 +513,16 @@ func get_aim_screen_position() -> Vector2:
 
 func get_ads_blend() -> float:
 	return weapon.ads_blend
+
+
+func is_scope_weapon() -> bool:
+	return weapon != null and weapon.has_method("is_scope_weapon") and weapon.is_scope_weapon()
+
+
+func get_scope_zoom() -> float:
+	if weapon != null and weapon.has_method("get_scope_zoom"):
+		return float(weapon.get_scope_zoom())
+	return 0.0
 
 
 func get_aim_mode() -> int:

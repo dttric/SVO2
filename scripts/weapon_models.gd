@@ -83,7 +83,9 @@ static func build(weapon_id: String, first_person := true, peer_id := 1) -> Node
 	for hand in [model.get_node("Left"), model.get_node("Right")]:
 		hand.set_meta("rest", hand.position)
 	if first_person:
-		add_glass(model, weapon_id)
+		# У снайперки настоящая оптика-труба без коллиматорной красной точки.
+		if weapon_id != "sniper":
+			add_glass(model, weapon_id)
 		var body := avatar(peer_id).instantiate()
 		preload("res://scripts/facility.gd").dress(body)
 		for side in ["Left", "Right"]:

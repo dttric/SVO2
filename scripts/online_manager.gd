@@ -95,12 +95,17 @@ var _player_send_timer: float = 0.0
 var version_ok: bool = false
 var _handshake_deadline: float = 0.0
 var _pending_peers: Dictionary = {}           # peer_id -> оставшееся время рукопожатия
+var _pending_names: Dictionary = {}           # peer_id -> ник из рукопожатия
 var _peer_builds: Dictionary = {}             # peer_id -> build_info
 
 # --- Дезматч (авторитетно на хосте) ---
 var _dm_states: Dictionary = {}               # peer_id -> {hp, alive, respawn}
 var _dm_stats: Dictionary = {}                # peer_id -> {kills, deaths}
 var _dm_ended: bool = false
+
+# --- Хост-авторитетное оружие/патроны (защита от Cheat Engine) ---
+# peer_id -> {weapon_id, ammo, reloading_until, last_shot_msec, slots}
+var _weapon_states: Dictionary = {}
 
 # --- Discord Rich Presence (чистый GDScript, локальный IPC Discord) ---
 var _discord_presence: Node = null
@@ -187,17 +192,58 @@ func get_join_target() -> String:
 	return "127.0.0.1:%d" % int(hm.enet_port)
 
 
-## Задаёт имя игрока (сохраняется в user://online.cfg).
-func set_display_name(new_name: String) -> void:
+func _clean_display_name(new_name: String) -> String:
 	var clean := new_name.strip_edges()
+	clean = clean.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+	while clean.contains("  "):
+		clean = clean.replace("  ", " ")
 	if clean.length() > 20:
-		clean = clean.substr(0, 20)
+		clean = clean.substr(0, 20).strip_edges()
 	if clean == "":
 		clean = "Player"
+	return clean
+
+
+## Задаёт имя игрока (сохраняется в user://online.cfg).
+## В лобби имя сразу обновляется в ростере (у хоста — локально и рассылкой,
+## у клиента — запросом хосту).
+func set_display_name(new_name: String) -> void:
+	var clean := _clean_display_name(new_name)
+	var changed := clean != display_name
 	display_name = clean
 	var cfg := ConfigFile.new()
 	cfg.set_value("player", "name", display_name)
 	cfg.save("user://online.cfg")
+	if in_lobby and version_ok and changed:
+		if is_hosting:
+			_apply_local_roster_name()
+		else:
+			_rpc_request_name.rpc_id(1, display_name)
+	_update_discord_presence()
+
+
+func _set_roster_name(peer_id: int, new_name: String) -> bool:
+	var clean := _clean_display_name(new_name)
+	for i in roster.size():
+		var entry: Dictionary = roster[i]
+		if int(entry.get("peer_id", 0)) == peer_id:
+			if str(entry.get("name", "")) == clean:
+				return false
+			entry["name"] = clean
+			roster[i] = entry
+			return true
+	return false
+
+
+func _apply_local_roster_name() -> void:
+	if not is_hosting:
+		return
+	if not _set_roster_name(local_peer_id, display_name):
+		return
+	rpc("_rpc_roster", roster.duplicate(true))
+	_sync_avatars()
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
 
 
 ## Инициализация EOS (платформа + анонимный вход) или проверка ENet-режима.
@@ -474,6 +520,8 @@ func on_game_scene_ready(scene: Node) -> void:
 	if is_hosting:
 		if _find_roster_entry(local_peer_id).is_empty():
 			roster.append({"peer_id": local_peer_id, "name": display_name, "index": 0})
+		else:
+			_set_roster_name(local_peer_id, display_name)
 		if not scores.has(local_peer_id):
 			scores[local_peer_id] = 0
 		rpc("_rpc_lobby_mode", current_mode)
@@ -484,10 +532,25 @@ func on_game_scene_ready(scene: Node) -> void:
 
 	_sync_avatars()
 	_apply_local_spawn()
+	_init_local_weapon_state(scene)
 	roster_changed.emit(roster.duplicate(true))
 	scores_changed.emit(scores.duplicate(true))
 	_set_status("ready", "%s: В ИГРЕ" % ("EOS" if is_eos_transport() else "ENET"))
 	_update_discord_presence()
+
+
+func _init_local_weapon_state(scene: Node) -> void:
+	if scene == null:
+		return
+	var player = scene.get_node_or_null("Player")
+	var weapon = player.get("weapon") if player != null else null
+	if weapon == null:
+		return
+	var wid := str(weapon.current_weapon_id)
+	if is_hosting:
+		_weapon_states[local_peer_id] = _new_weapon_state(wid, int(weapon.current_ammo))
+	else:
+		notify_local_weapon(wid)
 
 
 func on_game_scene_exit(scene: Node) -> void:
@@ -498,6 +561,7 @@ func on_game_scene_exit(scene: Node) -> void:
 	_avatars.clear()
 	_avatars_root = null
 	_local_spawn_applied = false
+	_weapon_states.clear()
 	_range_score = 0
 	_local_dm_kills = 0
 	_local_dm_deaths = 0
@@ -514,10 +578,193 @@ func submit_shot(origin: Vector3, direction: Vector3, end_point: Vector3, weapon
 		return
 	var dir := direction.normalized()
 	if is_hosting:
+		_update_host_local_weapon_after_shot(weapon_id)
 		_resolve_shot(local_peer_id, origin, dir, weapon_id, shot_seed, spread_bonus_deg)
 		_broadcast_shot_fx(local_peer_id, origin, end_point, weapon_id)
 	else:
 		_rpc_request_shot.rpc_id(1, origin, dir, end_point, weapon_id, shot_seed, spread_bonus_deg)
+
+
+# ===========================================================================
+# Хост-авторитетные патроны/перезарядка/оружие (анти-Cheat Engine)
+# ===========================================================================
+
+func _weapon_capacity(weapon_id: String) -> int:
+	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
+	var mag := maxi(int(data.get("magazine", 30)), 0)
+	return mag + (1 if bool(data.get("chamber", true)) else 0)
+
+
+func _new_weapon_state(weapon_id: String, ammo: int = -1) -> Dictionary:
+	if not WEAPON_DATA.has_weapon(weapon_id):
+		return {}
+	var cap := _weapon_capacity(weapon_id)
+	return {
+		"weapon_id": weapon_id,
+		"ammo": clampi(ammo if ammo >= 0 else cap, 0, cap),
+		"reloading_until": 0,
+		"last_shot_msec": -1000000,
+		"slots": {},
+	}
+
+
+func _refresh_state_reload(state: Dictionary, now_msec: int) -> void:
+	var until := int(state.get("reloading_until", 0))
+	if until > 0 and now_msec >= until:
+		state["ammo"] = _weapon_capacity(str(state.get("weapon_id", "")))
+		state["reloading_until"] = 0
+
+
+## Оружие применилось локально (старт, смена слота/оружия, респавн).
+func notify_local_weapon(weapon_id: String) -> void:
+	if not is_in_game() or not WEAPON_DATA.has_weapon(weapon_id):
+		return
+	if is_hosting:
+		var scene := _active_scene()
+		var player = scene.get_node_or_null("Player") if scene != null else null
+		var weapon = player.get("weapon") if player != null else null
+		var ammo := int(weapon.current_ammo) if weapon != null else _weapon_capacity(weapon_id)
+		var state := _new_weapon_state(weapon_id, ammo)
+		_weapon_states[local_peer_id] = state
+		return
+	_rpc_request_weapon.rpc_id(1, weapon_id)
+
+
+## Перезарядка начата локально.
+func notify_local_reload(weapon_id: String, total_time: float) -> void:
+	if not is_in_game():
+		return
+	if is_hosting:
+		var state: Dictionary = _weapon_states.get(local_peer_id, {})
+		if not state.is_empty() and str(state.get("weapon_id", "")) == weapon_id:
+			state["reloading_until"] = Time.get_ticks_msec() + int(maxf(total_time, 0.05) * 1000.0)
+			_weapon_states[local_peer_id] = state
+		return
+	_rpc_request_reload.rpc_id(1, weapon_id)
+
+
+func _update_host_local_weapon_after_shot(weapon_id: String) -> void:
+	var scene := _active_scene()
+	var player = scene.get_node_or_null("Player") if scene != null else null
+	var weapon = player.get("weapon") if player != null else null
+	var state: Dictionary = _weapon_states.get(local_peer_id, {})
+	if state.is_empty():
+		state = _new_weapon_state(weapon_id, int(weapon.current_ammo) if weapon != null else 0)
+	else:
+		state["weapon_id"] = weapon_id
+		if weapon != null:
+			state["ammo"] = clampi(int(weapon.current_ammo), 0, _weapon_capacity(weapon_id))
+		state["reloading_until"] = 0
+	state["last_shot_msec"] = Time.get_ticks_msec()
+	_weapon_states[local_peer_id] = state
+
+
+func _sync_peer_weapon(peer_id: int) -> void:
+	if not is_hosting or peer_id == local_peer_id:
+		return
+	var state: Dictionary = _weapon_states.get(peer_id, {})
+	if state.is_empty():
+		return
+	rpc_id(peer_id, "_rpc_weapon_sync", str(state.get("weapon_id", "")), int(state.get("ammo", 0)))
+
+
+func _validate_remote_shot(peer_id: int, weapon_id: String) -> bool:
+	if not is_hosting or not WEAPON_DATA.has_weapon(weapon_id):
+		return false
+	var state: Dictionary = _weapon_states.get(peer_id, {})
+	if state.is_empty():
+		return false
+	if str(state.get("weapon_id", "")) != weapon_id:
+		return false
+	if current_mode == MODE_DEATHMATCH:
+		var vstate: Dictionary = _dm_states.get(peer_id, {})
+		if vstate.is_empty() or not bool(vstate.get("alive", true)):
+			return false
+	var now := Time.get_ticks_msec()
+	_refresh_state_reload(state, now)
+	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
+	var fire_rate := maxf(float(data.get("fire_rate", 1.0)), 0.05)
+	var min_interval := maxf(1000.0 / fire_rate - 35.0, 5.0)
+	var last_shot := int(state.get("last_shot_msec", -1000000))
+	if now - last_shot < int(min_interval):
+		_weapon_states[peer_id] = state
+		return false
+	var ammo := int(state.get("ammo", 0))
+	if ammo <= 0:
+		_weapon_states[peer_id] = state
+		return false
+	state["ammo"] = ammo - 1
+	state["last_shot_msec"] = now
+	_weapon_states[peer_id] = state
+	return true
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_weapon(weapon_id: String) -> void:
+	if not is_hosting or _leaving:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if _find_roster_entry(sender).is_empty() or not WEAPON_DATA.has_weapon(weapon_id):
+		return
+	var cap := _weapon_capacity(weapon_id)
+	var state: Dictionary = _weapon_states.get(sender, {})
+	if state.is_empty():
+		state = _new_weapon_state(weapon_id)
+		_weapon_states[sender] = state
+	else:
+		var old_id := str(state.get("weapon_id", ""))
+		if old_id == weapon_id:
+			# Повторный запрос того же оружия не даёт бесплатной дозарядки.
+			_weapon_states[sender] = state
+			_sync_peer_weapon(sender)
+			return
+		var slots: Dictionary = state.get("slots", {})
+		if old_id != "":
+			slots[old_id] = clampi(int(state.get("ammo", 0)), 0, _weapon_capacity(old_id))
+		var next_ammo := int(slots.get(weapon_id, cap))
+		state["slots"] = slots
+		state["weapon_id"] = weapon_id
+		state["ammo"] = clampi(next_ammo, 0, cap)
+		state["reloading_until"] = 0
+		_weapon_states[sender] = state
+	_sync_peer_weapon(sender)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_reload(weapon_id: String) -> void:
+	if not is_hosting or _leaving:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if _find_roster_entry(sender).is_empty():
+		return
+	var state: Dictionary = _weapon_states.get(sender, {})
+	if state.is_empty() or str(state.get("weapon_id", "")) != weapon_id:
+		return
+	var now := Time.get_ticks_msec()
+	_refresh_state_reload(state, now)
+	var cap := _weapon_capacity(weapon_id)
+	if int(state.get("ammo", 0)) >= cap:
+		_weapon_states[sender] = state
+		return
+	var data: Dictionary = WEAPON_DATA.get_weapon(weapon_id)
+	var duration := maxf(float(data.get("reload_time", 2.0)), 0.05)
+	state["reloading_until"] = now + int(duration * 1000.0)
+	_weapon_states[sender] = state
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_weapon_sync(weapon_id: String, ammo: int) -> void:
+	if is_hosting:
+		return
+	var scene := _active_scene()
+	if scene == null:
+		return
+	var player = scene.get_node_or_null("Player")
+	var weapon = player.get("weapon") if player != null else null
+	if weapon == null or str(weapon.current_weapon_id) != weapon_id:
+		return
+	if weapon.has_method("set_ammo_from_server"):
+		weapon.set_ammo_from_server(ammo)
 
 
 func _physics_process(delta: float) -> void:
@@ -635,7 +882,23 @@ func _fail_version(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_version_hello(identity: Dictionary) -> void:
+func _rpc_request_name(new_name: String) -> void:
+	if not is_hosting or _leaving:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if _find_roster_entry(sender).is_empty():
+		return
+	if not _set_roster_name(sender, new_name):
+		return
+	rpc("_rpc_roster", roster.duplicate(true))
+	_sync_avatars()
+	players_changed.emit(roster.duplicate(true))
+	roster_changed.emit(roster.duplicate(true))
+	_update_discord_presence()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_version_hello(identity: Dictionary, player_name: String = "") -> void:
 	if not is_hosting or _leaving or not version_ok:
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -650,6 +913,7 @@ func _rpc_version_hello(identity: Dictionary) -> void:
 		_set_status("ready", "ЛОББИ СОЗДАНО · ИГРОК ОТКЛОНЁН (НЕСОВМЕСТИМАЯ ВЕРСИЯ)")
 		return
 	_peer_builds[sender] = identity.duplicate(true)
+	_pending_names[sender] = _clean_display_name(player_name)
 	rpc_id(sender, "_rpc_version_accept", _local_identity())
 	_admit_peer(sender)
 
@@ -713,6 +977,8 @@ func _dm_respawn_peer(pid: int) -> void:
 	state["alive"] = true
 	state["hp"] = 100.0
 	state["respawn"] = 0.0
+	# Респавн даёт полный боезапас (клиент заново пришлёт выбранное оружие).
+	_weapon_states.erase(pid)
 	var spawn_index := randi() % DM_RULES.SPAWN_POINTS.size()
 	rpc("_rpc_dm_respawn", pid, spawn_index)
 
@@ -807,6 +1073,7 @@ func _on_hosted() -> void:
 	version_ok = true
 	_handshake_deadline = 0.0
 	_pending_peers.clear()
+	_pending_names.clear()
 	_peer_builds.clear()
 	local_peer_id = multiplayer.get_unique_id()
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
@@ -831,6 +1098,7 @@ func _on_joined() -> void:
 	version_ok = false
 	_handshake_deadline = HANDSHAKE_TIMEOUT
 	_pending_peers.clear()
+	_pending_names.clear()
 	_peer_builds.clear()
 	local_peer_id = multiplayer.get_unique_id()
 	lobby_id = str(hm.lobby.lobby_id) if hm.lobby != null else ""
@@ -842,7 +1110,7 @@ func _on_joined() -> void:
 	game_mode = MODE_RANGE
 	_set_status("connecting", "ПРОВЕРКА ВЕРСИИ...")
 	players_changed.emit(roster.duplicate(true))
-	_rpc_version_hello.rpc_id(1, _local_identity())
+	_rpc_version_hello.rpc_id(1, _local_identity(), display_name)
 
 
 func _on_peer_joined(peer_id: int) -> void:
@@ -864,9 +1132,13 @@ func _admit_peer(peer_id: int) -> void:
 	if index < 0:
 		# Лобби заполнено — вежливо отклоняем.
 		return
-	var peer_name := str(hm.get_peer_display_name(peer_id)) if hm != null else "Player"
+	var peer_name := str(_pending_names.get(peer_id, ""))
 	if peer_name.strip_edges() == "":
-		peer_name = "Player %d" % peer_id
+		peer_name = str(hm.get_peer_display_name(peer_id)) if hm != null else "Player"
+		if peer_name.strip_edges() == "":
+			peer_name = "Player %d" % peer_id
+	peer_name = _clean_display_name(peer_name)
+	_pending_names.erase(peer_id)
 	roster.append({"peer_id": peer_id, "name": peer_name, "index": index})
 	scores[peer_id] = 0
 	rpc("_rpc_roster", roster.duplicate(true))
@@ -891,7 +1163,9 @@ func _on_peer_left(peer_id: int) -> void:
 	if not is_hosting or _leaving:
 		return
 	_pending_peers.erase(peer_id)
+	_pending_names.erase(peer_id)
 	_peer_builds.erase(peer_id)
+	_weapon_states.erase(peer_id)
 	_remove_from_roster(peer_id)
 	_dm_states.erase(peer_id)
 	_dm_stats.erase(peer_id)
@@ -1014,8 +1288,14 @@ func _rpc_request_shot(origin: Vector3, direction: Vector3, end_point: Vector3, 
 	var sender := multiplayer.get_remote_sender_id()
 	if _find_roster_entry(sender).is_empty():
 		return
+	# Хост проверяет оружие, магазин, перезарядку и темп стрельбы сам:
+	# подмена патронов/скорострельности/weapon_id в памяти клиента не пройдёт.
+	if not _validate_remote_shot(sender, weapon_id):
+		_sync_peer_weapon(sender)
+		return
 	_resolve_shot(sender, origin, direction.normalized(), weapon_id, shot_seed, spread_bonus_deg)
 	_broadcast_shot_fx(sender, origin, end_point, weapon_id)
+	_sync_peer_weapon(sender)
 
 
 @rpc("authority", "call_remote", "unreliable")
@@ -1264,7 +1544,9 @@ func _cleanup_session() -> void:
 	version_ok = false
 	_handshake_deadline = 0.0
 	_pending_peers.clear()
+	_pending_names.clear()
 	_peer_builds.clear()
+	_weapon_states.clear()
 	lobby_id = ""
 	roster = []
 	scores = {}

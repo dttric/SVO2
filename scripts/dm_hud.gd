@@ -15,6 +15,7 @@ const HP_INDICATOR = preload("res://scripts/hp_indicator.gd")
 const DEBUFF_CHIP = preload("res://scripts/debuff_chip.gd")
 const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
 const WEAPON_WHEEL = preload("res://scripts/weapon_wheel.gd")
+const SCOPE_OVERLAY = preload("res://scripts/scope_overlay.gd")
 
 @export var player_path: NodePath = ^"../Player"
 
@@ -72,6 +73,11 @@ func _build_crosshair() -> void:
 	_crosshair.set_script(CROSSHAIR_SCRIPT)
 	add_child(_crosshair)
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Оптика снайперки — поверх прицела, но под остальным HUD.
+	var scope_overlay: Control = SCOPE_OVERLAY.new()
+	scope_overlay.name = "ScopeOverlay"
+	add_child(scope_overlay)
+	scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 ## Здоровье в стиле референса: полоса HP и блочный силуэт тела, закреплённые

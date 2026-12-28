@@ -6,6 +6,7 @@ extends CanvasLayer
 
 const WEAPON_WHEEL := preload("res://scripts/weapon_wheel.gd")
 const AMMO_COUNTER = preload("res://scripts/ammo_counter.gd")
+const SCOPE_OVERLAY = preload("res://scripts/scope_overlay.gd")
 
 signal weapon_wheel_selected(weapon_id: String)
 signal weapon_wheel_close_requested
@@ -30,6 +31,12 @@ var _weapon_wheel: Control
 func _ready() -> void:
 	$TitleLabel.hide()
 	add_child(preload("res://scripts/camera_overlay.gd").new())
+	# Оптика снайперки — поверх 3D, но под прицелом, текстами и оверлеями HUD.
+	var scope_overlay: Control = SCOPE_OVERLAY.new()
+	scope_overlay.name = "ScopeOverlay"
+	add_child(scope_overlay)
+	scope_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	move_child(scope_overlay, 0)
 	_mode_label.position.x = 33
 	_mode_label.add_theme_color_override("font_color", Color("bdcbd3"))
 	_score_label.add_theme_font_size_override("font_size", 20)
@@ -79,6 +86,7 @@ func set_weapon_name(text: String) -> void:
 	_weapon_reloading = false
 	_weapon_name = text
 	_refresh_ammo()
+	_refresh_mode_label()
 
 
 ## Тёмная панель счётчика патронов в правом нижнем углу: название оружия,
@@ -193,9 +201,15 @@ func _on_target_hit(points: int) -> void:
 
 
 func _on_aim_mode_changed(_mode: int) -> void:
+	_refresh_mode_label()
+
+
+func _refresh_mode_label() -> void:
 	if _mode_label == null:
 		return
-	_mode_label.text = "ПРИЦЕЛ · ЗУМ"
+	var player := get_node_or_null(player_path)
+	var scope: bool = player != null and player.has_method("is_scope_weapon") and bool(player.is_scope_weapon())
+	_mode_label.text = "ПРИЦЕЛ · ОПТИКА" if scope else "ПРИЦЕЛ · КОЛЛИМАТОР"
 	_mode_label.modulate = Color.WHITE
 
 

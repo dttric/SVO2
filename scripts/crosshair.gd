@@ -3,8 +3,8 @@ extends Control
 ## Прицел, привязанный к физическому стволу.
 ## Player проецирует точку на 30 м вперёд по Muzzle Forward; прицел рисуется
 ## именно там, а не в центре экрана, поэтому видно свободный ход внутри deadzone.
-## Наводка в ADS такая же, как от бедра, поэтому прицел не гаснет и в ADS;
-## по попаданию на короткое время появляется красный хит-маркер.
+## В ADS обычный прицел гаснет (работает коллиматор), по попаданию
+## на короткое время появляется красный хит-маркер.
 
 # Crosshair лежит в HUD, поэтому до игрока путь: Crosshair -> HUD -> Main -> Player.
 @export var player_path: NodePath = ^"../../Player"
@@ -70,8 +70,8 @@ func show_hit_marker() -> void:
 
 func _draw() -> void:
 	var center := _aim_pos
-	# Прицел остаётся видимым и в ADS — наводка единая (как от бедра).
-	var reticle_alpha := color.a
+	# В ADS обычный прицел полностью уступает место коллиматору.
+	var reticle_alpha := color.a * (1.0 - clampf(_ads_blend * 1.25, 0.0, 1.0))
 
 	if reticle_alpha > 0.02:
 		draw_circle(center, 3.2, Color(0, 0, 0, 0.52 * reticle_alpha), true, -1, true)
